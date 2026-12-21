@@ -9,6 +9,7 @@ import '../../../core/widgets/status_badge.dart';
 import '../../advances/views/add_advance_modal.dart';
 import '../../attendance/views/daily_roster_screen.dart';
 import '../../auth/providers/auth_provider.dart';
+import '../../auth/providers/user_provider.dart';
 import '../../auth/views/users_screen.dart';
 import '../../departments/views/departments_screen.dart';
 import '../../shifts/views/shifts_screen.dart';
@@ -123,8 +124,8 @@ class DashboardScreen extends ConsumerWidget {
                   const SizedBox(height: 12),
                   _buildQuickActions(
                     context,
+                    ref,
                     isManagerOrAdmin: user?.isManagerOrAdmin ?? false,
-                    isAdmin: user?.isAdmin ?? false,
                   ),
                   const SizedBox(height: 20),
 
@@ -132,6 +133,12 @@ class DashboardScreen extends ConsumerWidget {
                   if ((user?.isManagerOrAdmin ?? false) &&
                       kpis.hasFinancialMetrics) ...[
                     _buildPayrollOverviewCard(context, kpis),
+                    const SizedBox(height: 20),
+                  ],
+
+                  // 4b. Live Account & Role Summary (Admins & Managers, from /api/users/summary/)
+                  if (user?.isManagerOrAdmin ?? false) ...[
+                    _buildAdminAccountSummaryCard(context, ref),
                     const SizedBox(height: 20),
                   ],
 
@@ -165,13 +172,16 @@ class DashboardScreen extends ConsumerWidget {
                           subtitle: '${kpis.totalShifts} active shifts',
                           icon: Icons.domain_rounded,
                           iconColor: AppColors.accentDark,
-                          onTap: () {
-                            Navigator.push(
+                          onTap: () async {
+                            await Navigator.push(
                               context,
                               MaterialPageRoute(
                                 builder: (_) => const DepartmentsScreen(),
                               ),
                             );
+                            if (context.mounted) {
+                              ref.read(dashboardProvider.notifier).fetchKpis();
+                            }
                           },
                         ),
                       ),
@@ -334,10 +344,14 @@ class DashboardScreen extends ConsumerWidget {
                 ],
               ),
               Text(
-                'Shift Operations Live',
+                kpis.totalShifts > 0
+                    ? 'Active Shifts: ${kpis.totalShifts}'
+                    : 'No shifts configured',
                 style: TextStyle(
                   fontSize: 12,
-                  color: AppColors.successLight.withAlpha(200),
+                  color: kpis.totalShifts > 0
+                      ? AppColors.successLight.withAlpha(220)
+                      : Colors.white60,
                   fontWeight: FontWeight.w500,
                 ),
               ),
@@ -387,7 +401,9 @@ class DashboardScreen extends ConsumerWidget {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    '${kpis.presentToday} of ${kpis.totalActiveStaff} workers on site',
+                    kpis.totalActiveStaff == 0
+                        ? 'No employees registered yet'
+                        : '${kpis.presentToday} of ${kpis.totalActiveStaff} workers on site',
                     style: const TextStyle(
                       fontSize: 12,
                       color: AppColors.textSecondary,
@@ -401,15 +417,19 @@ class DashboardScreen extends ConsumerWidget {
                   vertical: 6,
                 ),
                 decoration: BoxDecoration(
-                  color: AppColors.successLight,
+                  color: kpis.totalActiveStaff == 0
+                      ? AppColors.background
+                      : AppColors.successLight,
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: Text(
-                  '$ratePercent% Turnout',
-                  style: const TextStyle(
+                  kpis.totalActiveStaff == 0 ? 'No Records' : '$ratePercent% Turnout',
+                  style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w800,
-                    color: AppColors.successDark,
+                    color: kpis.totalActiveStaff == 0
+                        ? AppColors.textSecondary
+                        : AppColors.successDark,
                   ),
                 ),
               ),
@@ -467,6 +487,72 @@ class DashboardScreen extends ConsumerWidget {
     );
   }
 
+  Widget _buildAdminAccountSummaryCard(BuildContext context, WidgetRef ref) {
+    final userState = ref.watch(userProvider);
+    final stats = userState.summary;
+
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppColors.cardBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'Accounts & Roles',
+                style: GoogleFonts.outfit(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+              TextButton(
+                onPressed: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const UsersScreen()),
+                  );
+                },
+                child: const Text('Manage'),
+              ),
+            ],
+          ),
+          if (userState.isLoading)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 12),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (userState.errorMessage != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Text(
+                userState.errorMessage!,
+                style: const TextStyle(fontSize: 12, color: AppColors.dangerDark),
+              ),
+            )
+          else ...[
+            const SizedBox(height: 8),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                _buildAttendanceMetric('Users', '${stats.totalUsers}', AppColors.infoDark),
+                _buildAttendanceMetric('Managers', '${stats.totalManagers}', AppColors.accentDark),
+                _buildAttendanceMetric('Active', '${stats.activeAccounts}', AppColors.successDark),
+                _buildAttendanceMetric('Suspended', '${stats.suspendedAccounts}', AppColors.dangerDark),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _buildAttendanceMetric(String label, String value, Color color) {
     return Column(
       children: [
@@ -492,9 +578,9 @@ class DashboardScreen extends ConsumerWidget {
   }
 
   Widget _buildQuickActions(
-    BuildContext context, {
+    BuildContext context,
+    WidgetRef ref, {
     required bool isManagerOrAdmin,
-    required bool isAdmin,
   }) {
     return Row(
       children: [
@@ -558,15 +644,18 @@ class DashboardScreen extends ConsumerWidget {
             title: 'Shifts',
             icon: Icons.schedule_rounded,
             color: AppColors.purple,
-            onTap: () {
-              Navigator.push(
+            onTap: () async {
+              await Navigator.push(
                 context,
                 MaterialPageRoute(builder: (_) => const ShiftsScreen()),
               );
+              if (context.mounted) {
+                ref.read(dashboardProvider.notifier).fetchKpis();
+              }
             },
           ),
         ),
-        if (isAdmin) ...[
+        if (isManagerOrAdmin) ...[
           const SizedBox(width: 10),
           Expanded(
             child: _buildActionCard(

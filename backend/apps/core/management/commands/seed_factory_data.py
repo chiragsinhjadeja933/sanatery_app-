@@ -15,19 +15,38 @@ from apps.advances.models import AdvanceSalary
 from apps.payroll.services import PayrollCalculator
 
 class Command(BaseCommand):
-    help = 'Seeds non-production local development departments, shifts, staff, users, and sample records.'
+    help = 'Explicit development-only fixture seeder (never for production; requires DEBUG=True and --confirm-dev-seed).'
+
+    def add_arguments(self, parser):
+        parser.add_argument(
+            '--confirm-dev-seed',
+            action='store_true',
+            help='Explicitly confirm inserting non-production sample records into the local development database.',
+        )
 
     def handle(self, *args, **options):
         if not settings.DEBUG:
             raise CommandError('seed_factory_data is restricted to local development (DJANGO_DEBUG=True).')
+        if not options['confirm_dev_seed']:
+            raise CommandError(
+                'Refusing to insert development sample records without --confirm-dev-seed.'
+            )
+
+        admin_pw = os.getenv('SEED_ADMIN_PASSWORD', '').strip()
+        manager_pw = os.getenv('SEED_MANAGER_PASSWORD', '').strip()
+        user_pw = os.getenv('SEED_USER_PASSWORD', '').strip()
+        if not (admin_pw and manager_pw and user_pw):
+            raise CommandError(
+                'Set SEED_ADMIN_PASSWORD, SEED_MANAGER_PASSWORD, and SEED_USER_PASSWORD environment variables.'
+            )
 
         self.stdout.write("--- Starting Non-Production Development Data Seeding ---")
 
-        # 1. Create Non-Production Local Fixture Users (override passwords via env vars if desired)
+        # 1. Create Non-Production Local Fixture Users
         users_data = [
-            ('admin', os.getenv('SEED_ADMIN_PASSWORD', 'admin123'), User.Role.ADMIN, 'System Admin', '9876543210', True),
-            ('manager', os.getenv('SEED_MANAGER_PASSWORD', 'manager123'), User.Role.MANAGER, 'Factory Manager', '9876543211', False),
-            ('user', os.getenv('SEED_USER_PASSWORD', 'user123'), User.Role.USER, 'Rahul Patel', '9876500001', False),
+            ('admin', admin_pw, User.Role.ADMIN, 'System Admin', '9876543210', True),
+            ('manager', manager_pw, User.Role.MANAGER, 'Factory Manager', '9876543211', False),
+            ('user', user_pw, User.Role.USER, 'Rahul Patel', '9876500001', False),
         ]
 
         standard_user = None

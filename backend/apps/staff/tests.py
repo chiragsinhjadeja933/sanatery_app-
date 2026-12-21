@@ -167,9 +167,28 @@ class RoleBasedAccessControlTests(TestCase):
         self.assertEqual(self.client.get('/api/advances/').status_code, status.HTTP_200_OK)
         self.assertIn('current_month_payroll', self.client.get('/api/dashboard/kpi/').data)
 
-        # Manager cannot finalize payroll or manage users (salary edit is tested below)
+        # Manager cannot finalize payroll, but can view users and activate/deactivate staff
         self.assertEqual(self.client.post(f'/api/payroll/{self.payroll.id}/finalize/').status_code, status.HTTP_403_FORBIDDEN)
-        self.assertEqual(self.client.get('/api/users/').status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(self.client.get('/api/users/').status_code, status.HTTP_200_OK)
+        self.assertEqual(self.client.post(f'/api/staff/{self.staff.id}/deactivate/').status_code, status.HTTP_200_OK)
+        self.assertEqual(self.client.post(f'/api/staff/{self.staff.id}/activate/').status_code, status.HTTP_200_OK)
+        # Manager cannot link an ADMIN login account to staff
+        self.assertEqual(
+            self.client.patch(f'/api/staff/{self.staff.id}/', {'user': self.admin.id}, format='json').status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        # Manager can delete an unreferenced staff record
+        temp_staff = Staff.objects.create(
+            employee_code='TMP001',
+            full_name='Temp Worker',
+            phone='+919000000099',
+            joining_date=date(2026, 8, 1),
+            department=self.dept,
+            shift=self.shift,
+            designation='Helper',
+            monthly_salary=Decimal('15000.00'),
+        )
+        self.assertEqual(self.client.delete(f'/api/staff/{temp_staff.id}/').status_code, status.HTTP_204_NO_CONTENT)
 
         # Admin has full access
         self.client.force_authenticate(user=self.admin)

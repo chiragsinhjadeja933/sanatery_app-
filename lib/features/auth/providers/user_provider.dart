@@ -119,6 +119,12 @@ class UserNotifier extends StateNotifier<UserState> {
     return (ok: res.success, message: res.message);
   }
 
+  Future<({bool ok, String message})> linkStaffProfile(int userId, int? staffId) async {
+    final res = await _repository.linkStaffProfile(userId: userId, staffId: staffId);
+    if (res.success) await fetchAll();
+    return (ok: res.success, message: res.message);
+  }
+
   Future<List<AuditLogEntry>> getUserAuditLogs(int userId) async {
     final res = await _repository.getUserAuditLogs(userId);
     return res.success && res.data != null ? res.data! : const [];

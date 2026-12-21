@@ -33,6 +33,7 @@ class SalaryHistoryEntry {
 
 class StaffModel {
   final int id;
+  final int? userId;
   final String employeeCode;
   final String fullName;
   final String phone;
@@ -56,6 +57,7 @@ class StaffModel {
 
   StaffModel({
     required this.id,
+    this.userId,
     required this.employeeCode,
     required this.fullName,
     required this.phone,
@@ -112,6 +114,7 @@ class StaffModel {
 
     return StaffModel(
       id: json['id'] as int? ?? 0,
+      userId: json['user'] as int?,
       employeeCode: json['employee_code'] as String? ?? '',
       fullName: json['full_name'] as String? ?? '',
       phone: json['phone'] as String? ?? '',
@@ -147,6 +150,7 @@ class StaffModel {
 
   Map<String, dynamic> toJson() {
     return {
+      if (userId != null) 'user': userId,
       'employee_code': employeeCode,
       'full_name': fullName,
       'phone': phone,

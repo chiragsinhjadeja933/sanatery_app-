@@ -5,6 +5,7 @@ import '../../../core/widgets/empty_state_view.dart';
 import '../../../core/widgets/error_view.dart';
 import '../../../core/widgets/status_badge.dart';
 import '../../auth/providers/auth_provider.dart';
+import '../../auth/providers/user_provider.dart';
 import '../../departments/providers/department_provider.dart';
 import '../models/staff_model.dart';
 import '../providers/staff_provider.dart';
@@ -20,6 +21,13 @@ class StaffListScreen extends ConsumerWidget {
     final deptState = ref.watch(departmentProvider);
     final authState = ref.watch(authProvider);
     final isManagerOrAdmin = authState.user?.isManagerOrAdmin ?? false;
+    final unlinkedUsers = isManagerOrAdmin
+        ? ref
+            .watch(userProvider)
+            .users
+            .where((u) => u.isUser && u.staffId == null)
+            .toList()
+        : const [];
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -59,7 +67,7 @@ class StaffListScreen extends ConsumerWidget {
                   onChanged: (val) =>
                       ref.read(staffProvider.notifier).updateSearch(val),
                   decoration: InputDecoration(
-                    hintText: 'Search by name, code (EMP001), designation...',
+                    hintText: 'Search by name, employee code, or designation...',
                     prefixIcon: const Icon(Icons.search, size: 20),
                     filled: true,
                     fillColor: AppColors.background,
@@ -132,6 +140,75 @@ class StaffListScreen extends ConsumerWidget {
           ),
 
           const Divider(height: 1),
+
+          // Registered USER accounts not yet added to Staff Directory (Admin & Manager, real DB rows)
+          if (isManagerOrAdmin && unlinkedUsers.isNotEmpty)
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: AppColors.infoLight.withAlpha(140),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: AppColors.info.withAlpha(70)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Registered Users Pending Staff Entry (${unlinkedUsers.length})',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.infoDark,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  ...unlinkedUsers.map(
+                    (u) => Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '${u.fullName}${u.phone.isNotEmpty ? " • ${u.phone}" : ""}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.textPrimary,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          OutlinedButton.icon(
+                            onPressed: () {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => StaffFormScreen(
+                                    linkedUserId: u.id,
+                                    initialFullName: u.fullName,
+                                    initialPhone: u.phone,
+                                  ),
+                                ),
+                              );
+                            },
+                            icon: const Icon(Icons.person_add_outlined, size: 15),
+                            label: const Text('Add to Staff', style: TextStyle(fontSize: 12)),
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              backgroundColor: Colors.white,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
 
           // Staff List Content
           Expanded(

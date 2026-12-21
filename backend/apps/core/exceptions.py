@@ -1,6 +1,7 @@
 import logging
 
 from django.db import IntegrityError
+from django.db.models import ProtectedError
 from rest_framework import status
 from rest_framework.exceptions import (
     AuthenticationFailed,
@@ -70,6 +71,23 @@ def custom_exception_handler(exc, context):
             custom_data['code'] = code
         response.data = custom_data
         return response
+
+    # ProtectedError is a subclass of IntegrityError; check it first for a clear message
+    if isinstance(exc, ProtectedError):
+        logger.warning('Protected relation delete blocked at API boundary.')
+        user_message = (
+            'Cannot delete this record because it is assigned to existing records. '
+            'Please reassign or deactivate it instead.'
+        )
+        return Response(
+            {
+                'success': False,
+                'code': 'protected_error',
+                'message': user_message,
+                'errors': {'detail': user_message},
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
 
     # Handle database integrity errors gracefully without leaking internal DB schema details
     if isinstance(exc, IntegrityError):

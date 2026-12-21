@@ -118,4 +118,8 @@ class StaffRepository {
     }
     return ApiResponse.error(response.message, errors: response.errors);
   }
+
+  Future<ApiResponse<void>> deleteStaff(int id) async {
+    return _apiClient.delete(ApiEndpoints.staffDetail(id));
+  }
 }

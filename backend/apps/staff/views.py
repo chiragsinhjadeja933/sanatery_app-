@@ -21,7 +21,7 @@ from .serializers import (
 class StaffViewSet(viewsets.ModelViewSet):
     """
     Staff CRUD and Self-Service ViewSet.
-    - Admin & Manager: View all staff (Admin can delete/activate/deactivate; Manager/Admin can create/update).
+    - Admin & Manager: View, create, update, activate, deactivate, delete staff (and link/unlink USER accounts).
     - USER role: Strictly scoped to own linked Staff record (`list`, `retrieve` for own ID, and `/api/staff/me/`).
     """
     queryset = (
@@ -41,10 +41,8 @@ class StaffViewSet(viewsets.ModelViewSet):
     def get_permissions(self):
         if self.action in ['list', 'retrieve', 'me']:
             return [IsUserRoleOrAbove()]
-        if self.action in ['create', 'update', 'partial_update']:
+        if self.action in ['create', 'update', 'partial_update', 'destroy', 'deactivate', 'activate']:
             return [IsManagerOrAdmin()]
-        if self.action in ['destroy', 'deactivate', 'activate']:
-            return [IsAdminRole()]
         return [IsAdminRole()]
 
     def get_queryset(self):
@@ -98,7 +96,7 @@ class StaffViewSet(viewsets.ModelViewSet):
                 "errors": {"detail": "Protected foreign key relation exists."}
             }, status=status.HTTP_400_BAD_REQUEST)
 
-    @action(detail=True, methods=['post'], permission_classes=[IsAdminRole])
+    @action(detail=True, methods=['post'], permission_classes=[IsManagerOrAdmin])
     def deactivate(self, request, pk=None):
         staff = self.get_object()
         staff.status = Staff.Status.INACTIVE
@@ -109,7 +107,7 @@ class StaffViewSet(viewsets.ModelViewSet):
             "data": StaffDetailSerializer(staff, context={'request': request}).data
         })
 
-    @action(detail=True, methods=['post'], permission_classes=[IsAdminRole])
+    @action(detail=True, methods=['post'], permission_classes=[IsManagerOrAdmin])
     def activate(self, request, pk=None):
         staff = self.get_object()
         staff.status = Staff.Status.ACTIVE

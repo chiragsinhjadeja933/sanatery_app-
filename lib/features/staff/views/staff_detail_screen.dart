@@ -111,14 +111,69 @@ class _StaffDetailScreenState extends ConsumerState<StaffDetailScreen> {
             ),
           );
         }
+      } else if (mounted) {
+        final msg = ref.read(staffProvider).errorMessage ??
+            'Unable to update employee status.';
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(msg), backgroundColor: AppColors.danger),
+        );
       }
+    }
+  }
+
+  Future<void> _confirmDelete() async {
+    if (_staff == null) return;
+    final staff = _staff!;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Text(
+          'Delete Employee?',
+          style: GoogleFonts.outfit(fontWeight: FontWeight.w700),
+        ),
+        content: Text(
+          'Delete ${staff.fullName} (${staff.employeeCode})? '
+          'Employees with historical attendance, advance, or payroll records cannot be deleted.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text(
+              'Cancel',
+              style: TextStyle(color: AppColors.textSecondary),
+            ),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.danger),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+    final ok = await ref.read(staffProvider.notifier).deleteStaff(staff.id);
+    if (!mounted) return;
+    if (ok) {
+      Navigator.pop(context, true);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${staff.fullName} deleted')),
+      );
+    } else {
+      final msg =
+          ref.read(staffProvider).errorMessage ?? 'Unable to delete employee.';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(msg), backgroundColor: AppColors.danger),
+      );
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final authState = ref.watch(authProvider);
-    final isAdmin = authState.user?.isAdmin ?? false;
     final isManagerOrAdmin = authState.user?.isManagerOrAdmin ?? false;
 
     if (_isLoading) {
@@ -457,8 +512,8 @@ class _StaffDetailScreenState extends ConsumerState<StaffDetailScreen> {
             ),
             const SizedBox(height: 16),
 
-            // Status toggle action (Admin only)
-            if (isAdmin) ...[
+            // Status toggle & delete actions (Admin & Manager)
+            if (isManagerOrAdmin) ...[
               CustomButton(
                 text: staff.isActive
                     ? 'Deactivate Employee'
@@ -470,6 +525,15 @@ class _StaffDetailScreenState extends ConsumerState<StaffDetailScreen> {
                     ? AppColors.danger
                     : AppColors.success,
                 onPressed: _toggleStatus,
+              ),
+              const SizedBox(height: 12),
+              CustomButton(
+                text: 'Delete Employee',
+                icon: Icons.delete_outline_rounded,
+                isOutlined: true,
+                textColor: AppColors.danger,
+                backgroundColor: AppColors.danger,
+                onPressed: _confirmDelete,
               ),
               const SizedBox(height: 16),
             ],

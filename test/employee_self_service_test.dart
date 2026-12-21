@@ -9,9 +9,13 @@ import 'package:sanatery_app/features/advances/repositories/advance_repository.d
 import 'package:sanatery_app/features/attendance/models/attendance_model.dart';
 import 'package:sanatery_app/features/attendance/providers/attendance_provider.dart';
 import 'package:sanatery_app/features/attendance/repositories/attendance_repository.dart';
+import 'package:sanatery_app/features/auth/models/auth_models.dart';
 import 'package:sanatery_app/features/auth/models/user_model.dart';
 import 'package:sanatery_app/features/auth/providers/auth_provider.dart';
+import 'package:sanatery_app/features/auth/providers/user_provider.dart';
 import 'package:sanatery_app/features/auth/repositories/auth_repository.dart';
+import 'package:sanatery_app/features/auth/repositories/user_repository.dart';
+import 'package:sanatery_app/features/auth/views/users_screen.dart';
 import 'package:sanatery_app/features/dashboard/models/dashboard_kpi_model.dart';
 import 'package:sanatery_app/features/dashboard/models/employee_dashboard_model.dart';
 import 'package:sanatery_app/features/dashboard/providers/dashboard_provider.dart';
@@ -310,10 +314,35 @@ UserModel _user(UserRole role) {
   );
 }
 
+class _FakeUserRepository extends UserRepository {
+  final List<UserModel> users;
+
+  _FakeUserRepository({this.users = const []});
+
+  @override
+  Future<ApiResponse<List<UserModel>>> getUsers({
+    String? search,
+    String? role,
+    String? accountStatus,
+  }) async => ApiResponse.success(users);
+
+  @override
+  Future<ApiResponse<UserSummaryStats>> getSummary() async =>
+      ApiResponse.success(
+        UserSummaryStats(
+          totalUsers: users.where((u) => u.isUser).length,
+          totalManagers: users.where((u) => u.isManager).length,
+          totalAdmins: users.where((u) => u.isAdmin).length,
+          activeAccounts: users.where((u) => u.isOperational).length,
+        ),
+      );
+}
+
 Widget _buildShell(UserModel user, {bool unlinked = false}) {
   return ProviderScope(
     overrides: [
       authProvider.overrideWith((_) => _TestAuthNotifier(user)),
+      userRepositoryProvider.overrideWithValue(_FakeUserRepository()),
       dashboardRepositoryProvider.overrideWithValue(
         _FakeDashboardRepository(unlinked: unlinked),
       ),
@@ -411,7 +440,7 @@ void main() {
     );
 
     testWidgets(
-      'MANAGER retains management navigation while Admin-only User Accounts remains hidden',
+      'MANAGER retains management navigation including User & Role Accounts',
       (tester) async {
         await tester.pumpWidget(_buildShell(_user(UserRole.manager)));
         await tester.pumpAndSettle();
@@ -426,7 +455,79 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Staff Directory'), findsOneWidget);
         expect(find.text('Daily Roster Sheet'), findsOneWidget);
-        expect(find.text('User & Role Accounts'), findsNothing);
+        await tester.scrollUntilVisible(
+          find.text('User & Role Accounts'),
+          100,
+          scrollable: find.descendant(
+            of: find.byType(Drawer),
+            matching: find.byType(Scrollable),
+          ),
+        );
+        expect(find.text('User & Role Accounts'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'UsersScreen allows Manager to manage USER accounts without role promotion or Admin edits',
+      (tester) async {
+        final targetUser = UserModel(
+          id: 10,
+          username: 'worker',
+          email: 'worker@factory.local',
+          firstName: 'Test',
+          lastName: 'Worker',
+          role: UserRole.user,
+          phone: '9876543210',
+        );
+        final adminUser = UserModel(
+          id: 20,
+          username: 'boss',
+          email: 'boss@factory.local',
+          firstName: 'Factory',
+          lastName: 'Admin',
+          role: UserRole.admin,
+          phone: '9876543219',
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              authProvider.overrideWith(
+                (_) => _TestAuthNotifier(_user(UserRole.manager)),
+              ),
+              userRepositoryProvider.overrideWithValue(
+                _FakeUserRepository(users: [targetUser, adminUser]),
+              ),
+            ],
+            child: const MaterialApp(home: UsersScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final menuButtons = find.byType(PopupMenuButton<String>);
+        expect(menuButtons, findsNWidgets(2));
+
+        // Open menu for USER account
+        await tester.tap(menuButtons.at(0));
+        await tester.pumpAndSettle();
+        expect(find.text('Promote to Manager'), findsNothing);
+        expect(find.text('Demote to User'), findsNothing);
+        expect(find.text('Link Employee Profile'), findsOneWidget);
+        expect(find.text('Suspend Account'), findsOneWidget);
+        expect(find.text('Deactivate Account'), findsOneWidget);
+        expect(find.text('Initiate Password Reset'), findsOneWidget);
+        expect(find.text('View Audit History'), findsOneWidget);
+
+        // Dismiss menu and open menu for ADMIN account
+        await tester.tapAt(const Offset(10, 10));
+        await tester.pumpAndSettle();
+        await tester.tap(menuButtons.at(1));
+        await tester.pumpAndSettle();
+        expect(find.text('Suspend Account'), findsNothing);
+        expect(find.text('Deactivate Account'), findsNothing);
+        expect(find.text('Link Employee Profile'), findsNothing);
+        expect(find.text('Initiate Password Reset'), findsNothing);
+        expect(find.text('View Audit History'), findsOneWidget);
       },
     );
   });

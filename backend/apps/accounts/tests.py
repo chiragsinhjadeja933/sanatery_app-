@@ -302,15 +302,73 @@ class FirebaseAuthenticationSystemTests(TestCase):
             403,
         )
 
-        # MANAGER cannot access admin endpoints or promote users
+        # MANAGER CAN list/search/summary/audit & manage standard USER accounts,
+        # but CANNOT promote/demote, change roles, create/delete, or modify ADMIN/MANAGER accounts.
         mock_verify.return_value = {'uid': 'uid-manager-1'}
-        self.assertEqual(self.client.get('/api/users/', **self._auth_header('tok')).status_code, 403)
-        self.assertEqual(self.client.get('/api/users/managers/', **self._auth_header('tok')).status_code, 403)
-        self.assertEqual(self.client.get('/api/users/audit-logs/', **self._auth_header('tok')).status_code, 403)
+        self.assertEqual(self.client.get('/api/users/', **self._auth_header('tok')).status_code, 200)
+        self.assertEqual(self.client.get('/api/users/summary/', **self._auth_header('tok')).status_code, 200)
+        self.assertEqual(self.client.get('/api/users/managers/', **self._auth_header('tok')).status_code, 200)
+        self.assertEqual(self.client.get('/api/users/audit-logs/', **self._auth_header('tok')).status_code, 200)
+        self.assertEqual(
+            self.client.get(f'/api/users/{self.regular_user.id}/audit-logs/', **self._auth_header('tok')).status_code,
+            200,
+        )
+        # Forbidden privilege escalation / Admin-target actions for MANAGER
         self.assertEqual(
             self.client.post(f'/api/users/{self.regular_user.id}/promote/', **self._auth_header('tok')).status_code,
             403,
         )
+        self.assertEqual(
+            self.client.post(f'/api/users/{self.manager.id}/demote/', **self._auth_header('tok')).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                f'/api/users/{self.regular_user.id}/role/',
+                {'role': 'ADMIN'},
+                format='json',
+                **self._auth_header('tok'),
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.patch(
+                f'/api/users/{self.regular_user.id}/',
+                {'role': 'ADMIN'},
+                format='json',
+                **self._auth_header('tok'),
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(f'/api/users/{self.admin.id}/suspend/', **self._auth_header('tok')).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(f'/api/users/{self.admin.id}/deactivate/', **self._auth_header('tok')).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(f'/api/users/{self.admin.id}/reset-password/', **self._auth_header('tok')).status_code,
+            403,
+        )
+        # MANAGER CAN suspend -> activate -> reset-password on a standard USER
+        self.assertEqual(
+            self.client.post(f'/api/users/{self.regular_user.id}/suspend/', **self._auth_header('tok')).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.post(f'/api/users/{self.regular_user.id}/activate/', **self._auth_header('tok')).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.post(
+                f'/api/users/{self.regular_user.id}/reset-password/',
+                **self._auth_header('tok'),
+            ).status_code,
+            200,
+        )
+        mock_reset_link.reset_mock()
 
         # ADMIN promotes USER -> MANAGER
         mock_verify.return_value = {'uid': 'uid-admin-1'}

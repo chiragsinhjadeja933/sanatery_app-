@@ -99,7 +99,10 @@ class StaffCreateUpdateSerializer(serializers.ModelSerializer):
             incoming_user = attrs.get('user')
             current_user = self.instance.user if self.instance else None
             if incoming_user != current_user:
-                raise PermissionDenied("Only Admins can link or unlink user login accounts.")
+                if incoming_user is not None and incoming_user.role != 'USER':
+                    raise PermissionDenied("Managers can only link standard User accounts to staff profiles.")
+                if current_user is not None and current_user.role != 'USER':
+                    raise PermissionDenied("Only Admins can unlink Admin or Manager accounts from staff profiles.")
         return attrs
 
     def create(self, validated_data):

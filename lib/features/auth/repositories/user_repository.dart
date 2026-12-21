@@ -130,4 +130,22 @@ class UserRepository {
     }
     return ApiResponse.error(response.message, errors: response.errors);
   }
+
+  Future<ApiResponse<UserModel>> linkStaffProfile({
+    required int userId,
+    required int? staffId,
+  }) async {
+    final response = await _apiClient.patch<Map<String, dynamic>>(
+      ApiEndpoints.userDetail(userId),
+      data: {'staff_id': staffId},
+      fromJson: (json) => json as Map<String, dynamic>,
+    );
+    if (response.success && response.data != null) {
+      return ApiResponse.success(
+        UserModel.fromJson(response.data!),
+        message: staffId == null ? 'Employee profile unlinked.' : 'Employee profile linked successfully.',
+      );
+    }
+    return ApiResponse.error(response.message, errors: response.errors);
+  }
 }

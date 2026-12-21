@@ -6,11 +6,13 @@ class DepartmentState {
   final List<DepartmentModel> departments;
   final bool isLoading;
   final String? errorMessage;
+  final String? lastActionError;
 
   DepartmentState({
     required this.departments,
     required this.isLoading,
     this.errorMessage,
+    this.lastActionError,
   });
 
   factory DepartmentState.initial() {
@@ -18,6 +20,7 @@ class DepartmentState {
       departments: [],
       isLoading: false,
       errorMessage: null,
+      lastActionError: null,
     );
   }
 
@@ -26,11 +29,15 @@ class DepartmentState {
     bool? isLoading,
     String? errorMessage,
     bool clearError = false,
+    String? lastActionError,
+    bool clearActionError = false,
   }) {
     return DepartmentState(
       departments: departments ?? this.departments,
       isLoading: isLoading ?? this.isLoading,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+      lastActionError:
+          clearActionError ? null : (lastActionError ?? this.lastActionError),
     );
   }
 }
@@ -54,7 +61,7 @@ class DepartmentNotifier extends StateNotifier<DepartmentState> {
     } else {
       state = state.copyWith(
         isLoading: false,
-        errorMessage: response.message,
+        errorMessage: response.detailedMessage,
       );
     }
   }
@@ -63,6 +70,7 @@ class DepartmentNotifier extends StateNotifier<DepartmentState> {
     required String name,
     required String description,
   }) async {
+    state = state.copyWith(clearActionError: true);
     final response = await _repository.createDepartment(
       name: name,
       description: description,
@@ -71,6 +79,7 @@ class DepartmentNotifier extends StateNotifier<DepartmentState> {
       await fetchDepartments();
       return true;
     }
+    state = state.copyWith(lastActionError: response.detailedMessage);
     return false;
   }
 
@@ -80,6 +89,7 @@ class DepartmentNotifier extends StateNotifier<DepartmentState> {
     required String description,
     required bool isActive,
   }) async {
+    state = state.copyWith(clearActionError: true);
     final response = await _repository.updateDepartment(
       id: id,
       name: name,
@@ -90,15 +100,18 @@ class DepartmentNotifier extends StateNotifier<DepartmentState> {
       await fetchDepartments();
       return true;
     }
+    state = state.copyWith(lastActionError: response.detailedMessage);
     return false;
   }
 
   Future<bool> deleteDepartment(int id) async {
+    state = state.copyWith(clearActionError: true);
     final response = await _repository.deleteDepartment(id);
     if (response.success) {
       await fetchDepartments();
       return true;
     }
+    state = state.copyWith(lastActionError: response.detailedMessage);
     return false;
   }
 }

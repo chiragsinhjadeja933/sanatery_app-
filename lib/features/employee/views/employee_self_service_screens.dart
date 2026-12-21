@@ -34,7 +34,6 @@ class _EmployeeDashboardScreenState
   EmployeeDashboardModel? _dashboard;
   bool _isLoading = true;
   String? _errorMessage;
-  int? _statusCode;
 
   @override
   void initState() {
@@ -46,7 +45,6 @@ class _EmployeeDashboardScreenState
     setState(() {
       _isLoading = true;
       _errorMessage = null;
-      _statusCode = null;
     });
 
     final response = await ref
@@ -61,7 +59,6 @@ class _EmployeeDashboardScreenState
     } else {
       setState(() {
         _errorMessage = response.message;
-        _statusCode = response.statusCode;
         _isLoading = false;
       });
     }
@@ -97,10 +94,10 @@ class _EmployeeDashboardScreenState
             return const Center(child: CircularProgressIndicator());
           }
           if (_errorMessage != null && _dashboard == null) {
-            return ErrorView(
-              message: _statusCode == 403
-                  ? _errorMessage!
-                  : _errorMessage ?? 'Unable to load your dashboard.',
+            return _buildSelfServiceError(
+              context,
+              ref,
+              message: _errorMessage!,
               onRetry: _loadDashboard,
             );
           }
@@ -452,7 +449,12 @@ class _EmployeeAttendanceScreenState
             child: _isLoading
                 ? const Center(child: CircularProgressIndicator())
                 : _error != null
-                ? ErrorView(message: _error!, onRetry: _load)
+                ? _buildSelfServiceError(
+                    context,
+                    ref,
+                    message: _error!,
+                    onRetry: _load,
+                  )
                 : _records.isEmpty
                 ? EmptyStateView(
                     title: 'No Attendance Records',
@@ -588,7 +590,12 @@ class _EmployeePayrollScreenState extends ConsumerState<EmployeePayrollScreen> {
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
           : _error != null
-          ? ErrorView(message: _error!, onRetry: _load)
+          ? _buildSelfServiceError(
+              context,
+              ref,
+              message: _error!,
+              onRetry: _load,
+            )
           : _payrolls.isEmpty
           ? EmptyStateView(
               title: 'No Payslips Yet',
@@ -719,7 +726,12 @@ class _EmployeeAdvancesScreenState
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
           : _error != null
-          ? ErrorView(message: _error!, onRetry: _load)
+          ? _buildSelfServiceError(
+              context,
+              ref,
+              message: _error!,
+              onRetry: _load,
+            )
           : _advances.isEmpty
           ? EmptyStateView(
               title: 'No Advances',
@@ -828,7 +840,9 @@ class _EmployeeProfileScreenState extends ConsumerState<EmployeeProfileScreen> {
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
           : _error != null || _profile == null
-          ? ErrorView(
+          ? _buildSelfServiceError(
+              context,
+              ref,
               message: _error ?? 'Unable to load your employee profile.',
               onRetry: _load,
             )
@@ -993,4 +1007,105 @@ class _KeyValueRow extends StatelessWidget {
       ),
     );
   }
+}
+
+Widget _buildSelfServiceError(
+  BuildContext context,
+  WidgetRef ref, {
+  required String message,
+  required VoidCallback onRetry,
+}) {
+  if (message.toLowerCase().contains('not linked')) {
+    final user = ref.watch(authProvider).user;
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 460),
+          child: Container(
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: AppColors.cardBorder),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: AppColors.infoLight,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: const Icon(
+                    Icons.badge_outlined,
+                    size: 36,
+                    color: AppColors.infoDark,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  'Account Ready — Profile Not Linked Yet',
+                  textAlign: TextAlign.center,
+                  style: GoogleFonts.outfit(
+                    fontSize: 19,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  message,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    color: AppColors.textSecondary,
+                    height: 1.45,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'Your account is verified and active. An Administrator can link your employee profile or promote your account to Manager from User Management.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: AppColors.textTertiary,
+                    height: 1.4,
+                  ),
+                ),
+                if (user != null) ...[
+                  const SizedBox(height: 16),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: AppColors.background,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: AppColors.cardBorder),
+                    ),
+                    child: Column(
+                      children: [
+                        _KeyValueRow('Name', user.fullName),
+                        if (user.email.isNotEmpty) _KeyValueRow('Email', user.email),
+                        if (user.phone.isNotEmpty) _KeyValueRow('Phone', user.phone),
+                        _KeyValueRow('Role', user.role.displayName),
+                      ],
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 20),
+                ElevatedButton.icon(
+                  onPressed: onRetry,
+                  icon: const Icon(Icons.refresh_rounded, size: 18),
+                  label: const Text('Check Again'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+  return ErrorView(message: message, onRetry: onRetry);
 }

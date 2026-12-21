@@ -5,6 +5,9 @@ import '../../../core/constants/app_colors.dart';
 import '../../../core/widgets/empty_state_view.dart';
 import '../../../core/widgets/error_view.dart';
 import '../../../core/widgets/status_badge.dart';
+import '../../staff/models/staff_model.dart';
+import '../../staff/providers/staff_provider.dart';
+import '../../staff/views/staff_form_screen.dart';
 import '../models/auth_models.dart';
 import '../models/user_model.dart';
 import '../providers/auth_provider.dart';
@@ -130,6 +133,88 @@ class _UsersScreenState extends ConsumerState<UsersScreen> {
     );
   }
 
+  Future<void> _showLinkStaffDialog(UserModel user) async {
+    final staffRes = await ref.read(staffRepositoryProvider).getStaffList(pageSize: 200);
+    if (!mounted) return;
+    if (!staffRes.success || staffRes.data == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(staffRes.message.isNotEmpty ? staffRes.message : 'Unable to load staff list.')),
+      );
+      return;
+    }
+
+    final staffList = staffRes.data!;
+    int? selectedStaffId = user.staffId;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setState) => AlertDialog(
+          backgroundColor: Colors.white,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: Text('Link Employee Profile', style: GoogleFonts.outfit(fontWeight: FontWeight.w700)),
+          content: SizedBox(
+            width: 400,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  user.fullName,
+                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  user.email.isNotEmpty ? user.email : '@${user.username}',
+                  style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                ),
+                const SizedBox(height: 14),
+                DropdownButtonFormField<int?>(
+                  initialValue: staffList.any((s) => s.id == selectedStaffId) ? selectedStaffId : null,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Employee Record',
+                    contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                  ),
+                  items: [
+                    const DropdownMenuItem<int?>(
+                      value: null,
+                      child: Text('None (Unlinked)'),
+                    ),
+                    ...staffList.map(
+                      (StaffModel s) => DropdownMenuItem<int?>(
+                        value: s.id,
+                        child: Text('${s.employeeCode} — ${s.fullName}'),
+                      ),
+                    ),
+                  ],
+                  onChanged: (val) => setState(() => selectedStaffId = val),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel', style: TextStyle(color: AppColors.textSecondary)),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                final res = await ref.read(userProvider.notifier).linkStaffProfile(user.id, selectedStaffId);
+                if (!context.mounted) return;
+                Navigator.pop(ctx);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(res.message)),
+                );
+              },
+              child: const Text('Save Link'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _handleAction(UserModel user, String action) async {
     final notifier = ref.read(userProvider.notifier);
     late final ({bool ok, String message}) result;
@@ -138,6 +223,22 @@ class _UsersScreenState extends ConsumerState<UsersScreen> {
       result = await notifier.promoteToManager(user.id);
     } else if (action == 'demote') {
       result = await notifier.demoteToUser(user.id);
+    } else if (action == 'add_to_staff') {
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => StaffFormScreen(
+            linkedUserId: user.id,
+            initialFullName: user.fullName,
+            initialPhone: user.phone,
+          ),
+        ),
+      );
+      if (mounted) await notifier.fetchAll();
+      return;
+    } else if (action == 'link_staff') {
+      await _showLinkStaffDialog(user);
+      return;
     } else if (action == 'reset_password') {
       result = await notifier.initiatePasswordReset(user.id);
     } else if (action == 'audit') {
@@ -267,7 +368,8 @@ class _UsersScreenState extends ConsumerState<UsersScreen> {
                     itemBuilder: (context, index) {
                       final user = userState.users[index];
                       final isSelf = currentUser?.id == user.id;
-                      return _userCard(user, isSelf);
+                      final isAdmin = currentUser?.isAdmin ?? false;
+                      return _userCard(user, isSelf: isSelf, isAdmin: isAdmin);
                     },
                   ),
                 );
@@ -317,7 +419,12 @@ class _UsersScreenState extends ConsumerState<UsersScreen> {
     );
   }
 
-  Widget _userCard(UserModel user, bool isSelf) {
+  Widget _userCard(
+    UserModel user, {
+    required bool isSelf,
+    required bool isAdmin,
+  }) {
+    final canManageTarget = isAdmin || user.isUser;
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -392,17 +499,21 @@ class _UsersScreenState extends ConsumerState<UsersScreen> {
               PopupMenuButton<String>(
                 onSelected: (action) => _handleAction(user, action),
                 itemBuilder: (_) => [
-                  if (!isSelf && user.isUser)
+                  if (isAdmin && !isSelf && user.isUser)
                     const PopupMenuItem(value: 'promote', child: Text('Promote to Manager')),
-                  if (!isSelf && user.isManager)
+                  if (isAdmin && !isSelf && user.isManager)
                     const PopupMenuItem(value: 'demote', child: Text('Demote to User')),
-                  if (!isSelf && !user.isOperational)
+                  if (canManageTarget && user.staffId == null)
+                    const PopupMenuItem(value: 'add_to_staff', child: Text('Add to Staff Directory')),
+                  if (canManageTarget)
+                    const PopupMenuItem(value: 'link_staff', child: Text('Link Employee Profile')),
+                  if (canManageTarget && !isSelf && !user.isOperational)
                     const PopupMenuItem(value: 'activate', child: Text('Activate Account')),
-                  if (!isSelf && user.accountStatus != AccountStatus.suspended)
+                  if (canManageTarget && !isSelf && user.accountStatus != AccountStatus.suspended)
                     const PopupMenuItem(value: 'suspend', child: Text('Suspend Account')),
-                  if (!isSelf && user.accountStatus != AccountStatus.disabled)
+                  if (canManageTarget && !isSelf && user.accountStatus != AccountStatus.disabled)
                     const PopupMenuItem(value: 'deactivate', child: Text('Deactivate Account')),
-                  if (user.email.isNotEmpty)
+                  if (canManageTarget && user.email.isNotEmpty)
                     const PopupMenuItem(value: 'reset_password', child: Text('Initiate Password Reset')),
                   const PopupMenuItem(value: 'audit', child: Text('View Audit History')),
                 ],

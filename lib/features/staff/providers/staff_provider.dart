@@ -162,6 +162,7 @@ class StaffNotifier extends StateNotifier<StaffState> {
   }
 
   Future<bool> toggleStaffStatus(StaffModel staff) async {
+    state = state.copyWith(clearError: true);
     final response = staff.isActive
         ? await _repository.deactivateStaff(staff.id)
         : await _repository.activateStaff(staff.id);
@@ -169,6 +170,18 @@ class StaffNotifier extends StateNotifier<StaffState> {
       await fetchStaffList();
       return true;
     }
+    state = state.copyWith(errorMessage: response.detailedMessage);
+    return false;
+  }
+
+  Future<bool> deleteStaff(int id) async {
+    state = state.copyWith(clearError: true);
+    final response = await _repository.deleteStaff(id);
+    if (response.success) {
+      await fetchStaffList();
+      return true;
+    }
+    state = state.copyWith(errorMessage: response.detailedMessage);
     return false;
   }
 }

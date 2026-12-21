@@ -7,15 +7,27 @@ import '../../../core/utils/validators.dart';
 import '../../../core/widgets/custom_button.dart';
 import '../../../core/widgets/custom_text_field.dart';
 import '../../auth/providers/auth_provider.dart';
+import '../../auth/providers/user_provider.dart';
 import '../../departments/providers/department_provider.dart';
+import '../../departments/views/departments_screen.dart';
 import '../../shifts/providers/shift_provider.dart';
+import '../../shifts/views/shifts_screen.dart';
 import '../models/staff_model.dart';
 import '../providers/staff_provider.dart';
 
 class StaffFormScreen extends ConsumerStatefulWidget {
   final StaffModel? staff;
+  final int? linkedUserId;
+  final String? initialFullName;
+  final String? initialPhone;
 
-  const StaffFormScreen({super.key, this.staff});
+  const StaffFormScreen({
+    super.key,
+    this.staff,
+    this.linkedUserId,
+    this.initialFullName,
+    this.initialPhone,
+  });
 
   @override
   ConsumerState<StaffFormScreen> createState() => _StaffFormScreenState();
@@ -42,8 +54,12 @@ class _StaffFormScreenState extends ConsumerState<StaffFormScreen> {
     super.initState();
     final s = widget.staff;
     _codeController = TextEditingController(text: s?.employeeCode ?? '');
-    _nameController = TextEditingController(text: s?.fullName ?? '');
-    _phoneController = TextEditingController(text: s?.phone ?? '');
+    _nameController = TextEditingController(
+      text: s?.fullName ?? widget.initialFullName ?? '',
+    );
+    _phoneController = TextEditingController(
+      text: s?.phone ?? widget.initialPhone ?? '',
+    );
     _desigController = TextEditingController(text: s?.designation ?? '');
     _salaryController = TextEditingController(
       text: s != null ? s.monthlySalary.toStringAsFixed(2) : '25000',
@@ -147,6 +163,7 @@ class _StaffFormScreenState extends ConsumerState<StaffFormScreen> {
     } else {
       final newStaff = StaffModel(
         id: 0,
+        userId: widget.linkedUserId,
         employeeCode: _codeController.text.trim(),
         fullName: _nameController.text.trim(),
         phone: _phoneController.text.trim(),
@@ -176,6 +193,10 @@ class _StaffFormScreenState extends ConsumerState<StaffFormScreen> {
     });
 
     if (ok) {
+      if (widget.linkedUserId != null || widget.staff?.userId != null) {
+        await ref.read(userProvider.notifier).fetchAll();
+      }
+      if (!mounted) return;
       final recalcCount =
           staffState.lastUpdatedStaff?.recalculatedDraftPayrolls.length ?? 0;
       final successMsg = isEditing
@@ -203,6 +224,7 @@ class _StaffFormScreenState extends ConsumerState<StaffFormScreen> {
     final shiftState = ref.watch(shiftProvider);
     final authState = ref.watch(authProvider);
     final isManagerOrAdmin = authState.user?.isManagerOrAdmin ?? false;
+    final isAdmin = authState.user?.isAdmin ?? false;
     final isEditing = widget.staff != null;
 
     // Auto select first department if none selected
@@ -367,31 +389,112 @@ class _StaffFormScreenState extends ConsumerState<StaffFormScreen> {
                       ),
                     ),
                     const SizedBox(height: 6),
-                    DropdownButtonFormField<int>(
-                      key: ValueKey(
-                        'dept_${deptState.departments.length}_$_selectedDepartmentId',
-                      ),
-                      initialValue:
-                          deptState.departments.any(
-                            (d) => d.id == _selectedDepartmentId,
-                          )
-                          ? _selectedDepartmentId
-                          : null,
-                      decoration: const InputDecoration(
-                        contentPadding: EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 12,
+                    if (deptState.isLoading && deptState.departments.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 8),
+                        child: LinearProgressIndicator(),
+                      )
+                    else if (deptState.errorMessage != null &&
+                        deptState.departments.isEmpty)
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: AppColors.dangerLight,
+                          borderRadius: BorderRadius.circular(12),
                         ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                deptState.errorMessage!,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: AppColors.dangerDark,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: () => ref
+                                  .read(departmentProvider.notifier)
+                                  .fetchDepartments(),
+                              child: const Text('Retry'),
+                            ),
+                          ],
+                        ),
+                      )
+                    else if (deptState.departments.isEmpty)
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: AppColors.warningLight,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Row(
+                          children: [
+                            const Expanded(
+                              child: Text(
+                                'No departments configured yet. Create a department first.',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: AppColors.warningDark,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            if (isAdmin)
+                              TextButton.icon(
+                                onPressed: () async {
+                                  await Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) => const DepartmentsScreen(),
+                                    ),
+                                  );
+                                  if (!mounted) return;
+                                  final depts =
+                                      ref.read(departmentProvider).departments;
+                                  if (_selectedDepartmentId == null &&
+                                      depts.isNotEmpty) {
+                                    setState(() {
+                                      _selectedDepartmentId = depts.first.id;
+                                    });
+                                  }
+                                },
+                                icon: const Icon(Icons.add, size: 16),
+                                label: const Text('Add'),
+                              ),
+                          ],
+                        ),
+                      )
+                    else
+                      DropdownButtonFormField<int>(
+                        key: ValueKey(
+                          'dept_${deptState.departments.length}_$_selectedDepartmentId',
+                        ),
+                        initialValue:
+                            deptState.departments.any(
+                              (d) => d.id == _selectedDepartmentId,
+                            )
+                            ? _selectedDepartmentId
+                            : null,
+                        decoration: const InputDecoration(
+                          contentPadding: EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 12,
+                          ),
+                        ),
+                        validator: (val) =>
+                            val == null ? 'Please select a department' : null,
+                        items: deptState.departments.map((dept) {
+                          return DropdownMenuItem<int>(
+                            value: dept.id,
+                            child: Text(dept.name),
+                          );
+                        }).toList(),
+                        onChanged: (val) =>
+                            setState(() => _selectedDepartmentId = val),
                       ),
-                      items: deptState.departments.map((dept) {
-                        return DropdownMenuItem<int>(
-                          value: dept.id,
-                          child: Text(dept.name),
-                        );
-                      }).toList(),
-                      onChanged: (val) =>
-                          setState(() => _selectedDepartmentId = val),
-                    ),
 
                     const SizedBox(height: 16),
 
@@ -404,37 +507,109 @@ class _StaffFormScreenState extends ConsumerState<StaffFormScreen> {
                       ),
                     ),
                     const SizedBox(height: 6),
-                    DropdownButtonFormField<int?>(
-                      key: ValueKey(
-                        'shift_${shiftState.shifts.length}_$_selectedShiftId',
-                      ),
-                      initialValue:
-                          shiftState.shifts.any((s) => s.id == _selectedShiftId)
-                          ? _selectedShiftId
-                          : null,
-                      decoration: const InputDecoration(
-                        contentPadding: EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 12,
+                    if (shiftState.isLoading && shiftState.shifts.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 8),
+                        child: LinearProgressIndicator(),
+                      )
+                    else if (shiftState.errorMessage != null &&
+                        shiftState.shifts.isEmpty)
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: AppColors.dangerLight,
+                          borderRadius: BorderRadius.circular(12),
                         ),
-                      ),
-                      items: [
-                        const DropdownMenuItem<int?>(
-                          value: null,
-                          child: Text('No Specific Shift'),
-                        ),
-                        ...shiftState.shifts.map((shift) {
-                          return DropdownMenuItem<int?>(
-                            value: shift.id,
-                            child: Text(
-                              '${shift.name} (${shift.formattedSchedule})',
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                shiftState.errorMessage!,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: AppColors.dangerDark,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
                             ),
-                          );
-                        }),
+                            TextButton(
+                              onPressed: () =>
+                                  ref.read(shiftProvider.notifier).fetchShifts(),
+                              child: const Text('Retry'),
+                            ),
+                          ],
+                        ),
+                      )
+                    else ...[
+                      DropdownButtonFormField<int?>(
+                        key: ValueKey(
+                          'shift_${shiftState.shifts.length}_$_selectedShiftId',
+                        ),
+                        initialValue:
+                            shiftState.shifts.any((s) => s.id == _selectedShiftId)
+                            ? _selectedShiftId
+                            : null,
+                        decoration: const InputDecoration(
+                          contentPadding: EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 12,
+                          ),
+                        ),
+                        items: [
+                          const DropdownMenuItem<int?>(
+                            value: null,
+                            child: Text('No Specific Shift'),
+                          ),
+                          ...shiftState.shifts.map((shift) {
+                            return DropdownMenuItem<int?>(
+                              value: shift.id,
+                              child: Text(
+                                '${shift.name} (${shift.formattedSchedule})',
+                              ),
+                            );
+                          }),
+                        ],
+                        onChanged: (val) =>
+                            setState(() => _selectedShiftId = val),
+                      ),
+                      if (shiftState.shifts.isEmpty) ...[
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            const Expanded(
+                              child: Text(
+                                'No work shifts configured yet (optional).',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: AppColors.textSecondary,
+                                ),
+                              ),
+                            ),
+                            if (isAdmin)
+                              TextButton.icon(
+                                onPressed: () async {
+                                  await Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) => const ShiftsScreen(),
+                                    ),
+                                  );
+                                  if (!mounted) return;
+                                  final shifts = ref.read(shiftProvider).shifts;
+                                  if (_selectedShiftId == null &&
+                                      shifts.isNotEmpty) {
+                                    setState(() {
+                                      _selectedShiftId = shifts.first.id;
+                                    });
+                                  }
+                                },
+                                icon: const Icon(Icons.add, size: 16),
+                                label: const Text('Add Shift'),
+                              ),
+                          ],
+                        ),
                       ],
-                      onChanged: (val) =>
-                          setState(() => _selectedShiftId = val),
-                    ),
+                    ],
                   ],
                 ),
               ),

@@ -9,7 +9,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.core.permissions import IsAdminRole
+from apps.core.permissions import IsAdminRole, IsManagerOrAdmin
 from .audit_service import record_audit_log
 from .authentication import (
     FirebaseAuthentication,
@@ -667,12 +667,35 @@ class CurrentUserView(APIView):
 
 class UserViewSet(viewsets.ModelViewSet):
     """
-    Admin-only User, Manager, Role, Account Status, and Audit Log Management ViewSet.
-    Only active ADMIN users may access any endpoint here.
+    User, Account Status, Password Reset, and Audit Log Management ViewSet.
+    - Admin & Manager: list, retrieve, search, summary, managers, audit logs,
+      link/unlink staff profile, activate, suspend, deactivate, reset password
+      (Managers can only mutate standard USER accounts, never ADMIN/MANAGER accounts).
+    - Admin ONLY: create, destroy, promote, demote, and role assignment.
     """
 
     queryset = User.objects.all().order_by('-date_joined')
-    permission_classes = [IsAdminRole]
+    permission_classes = [IsManagerOrAdmin]
+
+    def get_permissions(self):
+        if self.action in ['create', 'destroy', 'promote', 'demote', 'role']:
+            return [IsAdminRole()]
+        return [IsManagerOrAdmin()]
+
+    @staticmethod
+    def _is_admin_actor(user: User) -> bool:
+        return bool(user.is_superuser or user.role == User.Role.ADMIN)
+
+    def _ensure_can_manage_target(self, actor: User, target: User) -> Response | None:
+        if self._is_admin_actor(actor):
+            return None
+        if target.role != User.Role.USER:
+            return _error(
+                'Managers can only manage standard User accounts.',
+                status.HTTP_403_FORBIDDEN,
+                code='permission_denied',
+            )
+        return None
 
     def get_serializer_class(self):
         if self.action == 'create':
@@ -714,19 +737,41 @@ class UserViewSet(viewsets.ModelViewSet):
             ip_address=_client_ip(self.request),
         )
 
+    def update(self, request, *args, **kwargs):
+        target = self.get_object()
+        denied = self._ensure_can_manage_target(request.user, target)
+        if denied is not None:
+            return denied
+
+        if not self._is_admin_actor(request.user) and 'role' in request.data:
+            requested_role = str(request.data.get('role') or '').strip().upper()
+            if requested_role and requested_role != target.role:
+                return _error(
+                    'Only Admins can change user roles.',
+                    status.HTTP_403_FORBIDDEN,
+                    code='permission_denied',
+                )
+        return super().update(request, *args, **kwargs)
+
     def perform_update(self, serializer):
         instance = self.get_object()
+        prev_staff_id = getattr(getattr(instance, 'staff_profile', None), 'id', None)
         prev = {
             'role': instance.role,
             'account_status': instance.account_status,
             'full_name': instance.display_name,
         }
+        has_staff_link = 'staff_id' in serializer.validated_data
+        new_staff_id = serializer.validated_data.get('staff_id') if has_staff_link else prev_staff_id
         user = serializer.save()
         new = {
             'role': user.role,
             'account_status': user.account_status,
             'full_name': user.display_name,
         }
+        if has_staff_link and prev_staff_id != new_staff_id:
+            prev['staff_id'] = prev_staff_id
+            new['staff_id'] = new_staff_id
         if prev['role'] != new['role']:
             action_name = (
                 AuditLog.Action.MANAGER_PROMOTED
@@ -757,7 +802,7 @@ class UserViewSet(viewsets.ModelViewSet):
             )
         return super().destroy(request, *args, **kwargs)
 
-    @action(detail=False, methods=['get'], permission_classes=[IsAdminRole])
+    @action(detail=False, methods=['get'], permission_classes=[IsManagerOrAdmin])
     def summary(self, request):
         qs = User.objects.all()
         return _success(
@@ -774,13 +819,13 @@ class UserViewSet(viewsets.ModelViewSet):
             },
         )
 
-    @action(detail=False, methods=['get'], permission_classes=[IsAdminRole])
+    @action(detail=False, methods=['get'], permission_classes=[IsManagerOrAdmin])
     def managers(self, request):
         qs = self.get_queryset().filter(role=User.Role.MANAGER)
         serializer = UserSerializer(qs, many=True)
         return _success('Managers retrieved.', data=serializer.data)
 
-    @action(detail=False, methods=['get'], url_path='audit-logs', permission_classes=[IsAdminRole])
+    @action(detail=False, methods=['get'], url_path='audit-logs', permission_classes=[IsManagerOrAdmin])
     def audit_logs(self, request):
         qs = AuditLog.objects.select_related('actor', 'target_user').all()
         action_filter = request.query_params.get('action', '').strip().upper()
@@ -792,7 +837,7 @@ class UserViewSet(viewsets.ModelViewSet):
             return self.get_paginated_response(serializer.data)
         return _success('Audit logs retrieved.', data=AuditLogSerializer(qs[:100], many=True).data)
 
-    @action(detail=True, methods=['get'], url_path='audit-logs', permission_classes=[IsAdminRole])
+    @action(detail=True, methods=['get'], url_path='audit-logs', permission_classes=[IsManagerOrAdmin])
     def user_audit_logs(self, request, pk=None):
         user = self.get_object()
         qs = AuditLog.objects.select_related('actor', 'target_user').filter(target_user=user)
@@ -848,9 +893,12 @@ class UserViewSet(viewsets.ModelViewSet):
             data=UserSerializer(user).data,
         )
 
-    @action(detail=True, methods=['post'], permission_classes=[IsAdminRole])
+    @action(detail=True, methods=['post'], permission_classes=[IsManagerOrAdmin])
     def activate(self, request, pk=None):
         user = self.get_object()
+        denied = self._ensure_can_manage_target(request.user, user)
+        if denied is not None:
+            return denied
         prev_status = user.account_status
         user.account_status = User.AccountStatus.ACTIVE
         user.is_active = True
@@ -868,9 +916,12 @@ class UserViewSet(viewsets.ModelViewSet):
             data=UserSerializer(user).data,
         )
 
-    @action(detail=True, methods=['post'], permission_classes=[IsAdminRole])
+    @action(detail=True, methods=['post'], permission_classes=[IsManagerOrAdmin])
     def suspend(self, request, pk=None):
         user = self.get_object()
+        denied = self._ensure_can_manage_target(request.user, user)
+        if denied is not None:
+            return denied
         if user.pk == request.user.pk:
             return _error(
                 'You cannot suspend your own administrator account.',
@@ -901,9 +952,12 @@ class UserViewSet(viewsets.ModelViewSet):
             data=UserSerializer(user).data,
         )
 
-    @action(detail=True, methods=['post'], permission_classes=[IsAdminRole])
+    @action(detail=True, methods=['post'], permission_classes=[IsManagerOrAdmin])
     def deactivate(self, request, pk=None):
         user = self.get_object()
+        denied = self._ensure_can_manage_target(request.user, user)
+        if denied is not None:
+            return denied
         if user.pk == request.user.pk:
             return _error(
                 'You cannot deactivate your own administrator account.',
@@ -976,10 +1030,13 @@ class UserViewSet(viewsets.ModelViewSet):
             data=UserSerializer(user).data,
         )
 
-    @action(detail=True, methods=['post'], url_path='reset-password', permission_classes=[IsAdminRole])
+    @action(detail=True, methods=['post'], url_path='reset-password', permission_classes=[IsManagerOrAdmin])
     def reset_password(self, request, pk=None):
         """Initiates Firebase password recovery for a user (never logs tokens or reset links)."""
         user = self.get_object()
+        denied = self._ensure_can_manage_target(request.user, user)
+        if denied is not None:
+            return denied
         if not user.email:
             return _error('This account does not have an email address.', status.HTTP_400_BAD_REQUEST)
 

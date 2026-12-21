@@ -305,23 +305,22 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
                         );
                       },
                     ),
-                    if (user?.isAdmin == true)
-                      ListTile(
-                        leading: const Icon(
-                          Icons.manage_accounts_outlined,
-                          color: AppColors.textSecondary,
-                        ),
-                        title: const Text('User & Role Accounts'),
-                        onTap: () {
-                          Navigator.pop(context);
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => const UsersScreen(),
-                            ),
-                          );
-                        },
+                    ListTile(
+                      leading: const Icon(
+                        Icons.manage_accounts_outlined,
+                        color: AppColors.textSecondary,
                       ),
+                      title: const Text('User & Role Accounts'),
+                      onTap: () {
+                        Navigator.pop(context);
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const UsersScreen(),
+                          ),
+                        );
+                      },
+                    ),
                   ] else ...[
                     ListTile(
                       leading: const Icon(

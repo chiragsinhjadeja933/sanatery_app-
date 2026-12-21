@@ -36,6 +36,8 @@ class FirebaseAuthentication(authentication.BaseAuthentication):
 
     keyword = 'Bearer'
     allow_pending_user = False
+    allow_rejected_or_disabled = False
+    allow_password_change_pending = False
     allow_missing_profile = False
 
     def authenticate_header(self, request):
@@ -70,16 +72,36 @@ class FirebaseAuthentication(authentication.BaseAuthentication):
             )
 
         if user.account_status == User.AccountStatus.SUSPENDED:
-            raise exceptions.PermissionDenied(
-                'Your account has been suspended. Please contact your administrator.',
-                code='account_suspended',
-            )
+            if not self.allow_rejected_or_disabled:
+                raise exceptions.PermissionDenied(
+                    'Your account has been suspended. Please contact your administrator.',
+                    code='account_suspended',
+                )
+            return (user, claims)
 
         if user.account_status == User.AccountStatus.DISABLED:
-            raise exceptions.PermissionDenied(
-                'This account has been disabled. Please contact your administrator.',
-                code='account_disabled',
-            )
+            if not self.allow_rejected_or_disabled:
+                raise exceptions.PermissionDenied(
+                    'This account has been disabled. Please contact your administrator.',
+                    code='account_disabled',
+                )
+            return (user, claims)
+
+        if user.account_status == User.AccountStatus.REJECTED:
+            if not self.allow_rejected_or_disabled:
+                raise exceptions.PermissionDenied(
+                    'Your registration request was not approved. Please contact your manager or administrator.',
+                    code='account_rejected',
+                )
+            return (user, claims)
+
+        if user.account_status == User.AccountStatus.PENDING_APPROVAL:
+            if not self.allow_pending_user:
+                raise exceptions.PermissionDenied(
+                    'Your account is awaiting manager approval.',
+                    code='account_pending_approval',
+                )
+            return (user, claims)
 
         if user.account_status == User.AccountStatus.PENDING_VERIFICATION:
             if not self.allow_pending_user:
@@ -90,30 +112,58 @@ class FirebaseAuthentication(authentication.BaseAuthentication):
             return (user, claims)
 
         if not user.is_active:
+            if not self.allow_rejected_or_disabled:
+                raise exceptions.PermissionDenied(
+                    'This account is inactive. Please contact your administrator.',
+                    code='account_disabled',
+                )
+            return (user, claims)
+
+        if user.must_change_password and not self.allow_password_change_pending:
             raise exceptions.PermissionDenied(
-                'This account is inactive. Please contact your administrator.',
-                code='account_disabled',
+                'You must change your temporary password before accessing the system.',
+                code='password_change_required',
             )
 
         return (user, claims)
 
 
+class SessionProfileFirebaseAuthentication(FirebaseAuthentication):
+    """Allows a Firebase-authenticated user to inspect account status or sign out."""
+
+    allow_pending_user = True
+    allow_rejected_or_disabled = True
+    allow_password_change_pending = True
+    allow_missing_profile = False
+
+
+class PasswordChangeFirebaseAuthentication(FirebaseAuthentication):
+    """Used by /api/auth/password-changed/ for ACTIVE accounts completing password rotation."""
+
+    allow_pending_user = False
+    allow_rejected_or_disabled = False
+    allow_password_change_pending = True
+    allow_missing_profile = False
+
+
 class PendingOrActiveFirebaseAuthentication(FirebaseAuthentication):
     """
     Allows authenticated Firebase users whose profile is still PENDING_VERIFICATION
-    to access ONLY onboarding endpoints (email OTP verify/resend, phone sync, auth status).
-    Still strictly blocks DISABLED accounts.
+    or PENDING_APPROVAL to access onboarding endpoints (email OTP verify/resend, phone sync, status).
+    Still strictly blocks SUSPENDED/DISABLED/REJECTED accounts.
     """
 
     allow_pending_user = True
+    allow_password_change_pending = True
     allow_missing_profile = False
 
 
 class RegistrationInitFirebaseAuthentication(FirebaseAuthentication):
     """
-    Used exclusively by /api/auth/register/init/ and /api/auth/status/ so a freshly
-    created Firebase email/password user can initialize or check their Django profile.
+    Used exclusively by /api/auth/register/init/, /api/auth/onboarding/, /api/auth/login/, and /api/auth/status/.
     """
 
     allow_pending_user = True
+    allow_rejected_or_disabled = True
+    allow_password_change_pending = True
     allow_missing_profile = True

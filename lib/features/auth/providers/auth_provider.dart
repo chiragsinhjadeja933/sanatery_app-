@@ -12,6 +12,9 @@ enum AuthStatus {
   pendingProfile,
   pendingEmailVerification,
   pendingPhoneVerification,
+  pendingApproval,
+  rejected,
+  mustChangePassword,
   disabled,
   authenticated,
   loading,
@@ -158,6 +161,19 @@ class AuthNotifier extends StateNotifier<AuthState> {
     String? infoMessage,
   }) {
     final user = res.user;
+    if (res.status == 'ACTIVE' && user != null && user.mustChangePassword) {
+      state = AuthState(
+        status: AuthStatus.mustChangePassword,
+        user: user,
+        baseUrl: baseUrl,
+        pendingEmail: user.email,
+        pendingPhone: user.phone,
+        emailVerified: user.emailVerified,
+        phoneVerified: user.phoneVerified,
+      );
+      return;
+    }
+
     if (res.status == 'ACTIVE' && user != null && user.isOperational) {
       TokenStorage.saveUser(user.toJson());
       state = AuthState(
@@ -168,6 +184,30 @@ class AuthNotifier extends StateNotifier<AuthState> {
         pendingPhone: user.phone,
         emailVerified: true,
         phoneVerified: true,
+      );
+      return;
+    }
+
+    if (res.status == 'PENDING_APPROVAL') {
+      state = AuthState(
+        status: AuthStatus.pendingApproval,
+        user: user,
+        baseUrl: baseUrl,
+        pendingEmail: user?.email ?? fallbackEmail,
+        pendingPhone: user?.phone,
+        infoMessage: infoMessage ?? 'Your account is awaiting manager approval.',
+      );
+      return;
+    }
+
+    if (res.status == 'REJECTED') {
+      state = AuthState(
+        status: AuthStatus.rejected,
+        user: user,
+        baseUrl: baseUrl,
+        pendingEmail: user?.email ?? fallbackEmail,
+        errorMessage:
+            'Your registration request was not approved. Please contact your manager or administrator.',
       );
       return;
     }
@@ -228,16 +268,31 @@ class AuthNotifier extends StateNotifier<AuthState> {
       final baseUrl = await TokenStorage.getBaseUrl();
 
       if (res.success && res.data != null) {
+        final loggedInUser = res.data!;
         state = AuthState(
-          status: AuthStatus.authenticated,
-          user: res.data,
+          status: loggedInUser.mustChangePassword
+              ? AuthStatus.mustChangePassword
+              : AuthStatus.authenticated,
+          user: loggedInUser,
           baseUrl: baseUrl,
-          pendingEmail: res.data!.email,
-          pendingPhone: res.data!.phone,
-          emailVerified: true,
-          phoneVerified: true,
+          pendingEmail: loggedInUser.email,
+          pendingPhone: loggedInUser.phone,
+          emailVerified: loggedInUser.emailVerified,
+          phoneVerified: loggedInUser.phoneVerified,
         );
         return true;
+      }
+
+      if (res.code == 'account_pending_approval') {
+        state = AuthState(
+          status: AuthStatus.pendingApproval,
+          user: res.data,
+          baseUrl: baseUrl,
+          pendingEmail: res.data?.email ?? email.trim().toLowerCase(),
+          pendingPhone: res.data?.phone,
+          infoMessage: res.message,
+        );
+        return false;
       }
 
       if (res.code == 'account_pending_verification' && res.data != null) {
@@ -263,6 +318,16 @@ class AuthNotifier extends StateNotifier<AuthState> {
           baseUrl: baseUrl,
           pendingEmail: email.trim().toLowerCase(),
           infoMessage: 'Your account profile is incomplete. Please enter your details below to continue.',
+        );
+        return false;
+      }
+
+      if (res.code == 'account_rejected') {
+        state = AuthState(
+          status: AuthStatus.rejected,
+          baseUrl: baseUrl,
+          pendingEmail: email.trim().toLowerCase(),
+          errorMessage: res.message,
         );
         return false;
       }
@@ -537,6 +602,49 @@ class AuthNotifier extends StateNotifier<AuthState> {
       success: false,
       message: res.errorMessage ?? 'Unable to send password reset email.',
     );
+  }
+
+  Future<bool> completeMandatoryPasswordChange({
+    required String newPassword,
+    String? currentPassword,
+  }) async {
+    if (state.isBusy) return false;
+    state = state.copyWith(isBusy: true, clearError: true, clearInfo: true);
+
+    final fbRes = await _authRepository.firebaseAuth.updatePassword(
+      newPassword: newPassword,
+      currentPassword: currentPassword,
+    );
+    if (!fbRes.success) {
+      state = state.copyWith(
+        isBusy: false,
+        errorMessage: fbRes.errorMessage ?? 'Failed to update password.',
+      );
+      return false;
+    }
+
+    final confirmRes = await _authRepository.confirmPasswordChanged();
+    if (confirmRes.success && confirmRes.data != null) {
+      final updatedUser = confirmRes.data!;
+      state = AuthState(
+        status: AuthStatus.authenticated,
+        user: updatedUser,
+        baseUrl: state.baseUrl,
+        pendingEmail: updatedUser.email,
+        pendingPhone: updatedUser.phone,
+        emailVerified: updatedUser.emailVerified,
+        phoneVerified: updatedUser.phoneVerified,
+      );
+      return true;
+    }
+
+    state = state.copyWith(
+      isBusy: false,
+      errorMessage: confirmRes.message.isNotEmpty
+          ? confirmRes.message
+          : 'Password updated in Firebase, but could not confirm with server. Please retry.',
+    );
+    return false;
   }
 
   void clearMessages() {

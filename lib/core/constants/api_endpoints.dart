@@ -7,15 +7,32 @@ class ApiEndpoints {
     defaultValue: 'http://127.0.0.1:8000/api/',
   );
 
-  // Firebase-backed Auth & Onboarding
+  // Firebase-backed Auth, OTP & Onboarding
   static const String registerInit = 'auth/register/init/';
+  static const String onboardingRegister = 'auth/onboarding/';
   static const String emailOtpVerify = 'auth/email-otp/verify/';
   static const String emailOtpResend = 'auth/email-otp/resend/';
   static const String phoneSync = 'auth/phone/sync/';
   static const String authStatus = 'auth/status/';
+  static const String passwordChanged = 'auth/password-changed/';
   static const String login = 'auth/login/';
   static const String logout = 'auth/logout/';
   static const String currentUser = 'auth/me/';
+
+  // Onboarding Approvals & Direct Provisioning
+  static const String onboardingRegistrations = 'onboarding/registrations/';
+  static String onboardingRegistrationDetail(int id) =>
+      'onboarding/registrations/$id/';
+  static String approveRegistration(int id) =>
+      'onboarding/registrations/$id/approve/';
+  static String rejectRegistration(int id) =>
+      'onboarding/registrations/$id/reject/';
+  static const String managerCreateUser = 'onboarding/users/create/';
+
+  // Durable Notifications
+  static const String notifications = 'notifications/';
+  static String markNotificationRead(int id) => 'notifications/$id/read/';
+  static const String markAllNotificationsRead = 'notifications/mark_all_read/';
   static const String users = 'users/';
   static const String usersSummary = 'users/summary/';
   static const String managers = 'users/managers/';

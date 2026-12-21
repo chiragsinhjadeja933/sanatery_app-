@@ -7,8 +7,13 @@ def _is_operational_user(user) -> bool:
         return False
     if not getattr(user, 'is_active', False):
         return False
+    if getattr(user, 'must_change_password', False):
+        return False
     account_status = getattr(user, 'account_status', 'ACTIVE')
     return account_status == 'ACTIVE'
+
+
+is_operational_user = _is_operational_user
 
 
 def is_manager_or_admin(user) -> bool:

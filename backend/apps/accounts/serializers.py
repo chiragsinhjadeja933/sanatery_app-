@@ -1,13 +1,32 @@
+import re
+from decimal import Decimal
+
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
+from apps.departments.models import Department
+from apps.shifts.models import Shift
 from apps.staff.models import Staff
-from .models import AuditLog, User
+from .models import AuditLog, Notification, RegistrationRequest, User
 from .validators import (
     normalize_email,
     normalize_full_name,
     normalize_phone_e164,
 )
+
+
+def _validate_strong_password(value: str) -> str:
+    if not value or len(value) < 8:
+        raise serializers.ValidationError('Temporary password must be at least 8 characters long.')
+    if not re.search(r'[A-Z]', value):
+        raise serializers.ValidationError('Temporary password must include at least one uppercase letter.')
+    if not re.search(r'[a-z]', value):
+        raise serializers.ValidationError('Temporary password must include at least one lowercase letter.')
+    if not re.search(r'\d', value):
+        raise serializers.ValidationError('Temporary password must include at least one digit.')
+    if not re.search(r'[^A-Za-z0-9]', value):
+        raise serializers.ValidationError('Temporary password must include at least one special character.')
+    return value
 
 
 def _drf_error(exc: DjangoValidationError) -> serializers.ValidationError:
@@ -22,6 +41,7 @@ class UserSerializer(serializers.ModelSerializer):
         read_only=True,
         allow_null=True,
     )
+    unread_notifications_count = serializers.SerializerMethodField()
 
     class Meta:
         model = User
@@ -39,6 +59,9 @@ class UserSerializer(serializers.ModelSerializer):
             'email_verified',
             'phone_verified',
             'account_status',
+            'must_change_password',
+            'password_changed_at',
+            'unread_notifications_count',
             'is_active',
             'date_joined',
             'last_login',
@@ -48,6 +71,9 @@ class UserSerializer(serializers.ModelSerializer):
 
     def get_full_name(self, obj: User) -> str:
         return obj.display_name
+
+    def get_unread_notifications_count(self, obj: User) -> int:
+        return obj.notifications.filter(is_read=False).count()
 
 
 class AuditLogSerializer(serializers.ModelSerializer):
@@ -342,6 +368,177 @@ class AdminUserUpdateSerializer(serializers.ModelSerializer):
 
 class RoleUpdateSerializer(serializers.Serializer):
     role = serializers.ChoiceField(choices=User.Role.choices)
+
+
+class RegistrationRequestSerializer(serializers.ModelSerializer):
+    department_name = serializers.CharField(source='approved_department.name', read_only=True, allow_null=True)
+    shift_name = serializers.CharField(source='approved_shift.name', read_only=True, allow_null=True)
+    reviewed_by_name = serializers.CharField(source='reviewed_by.display_name', read_only=True, allow_null=True)
+
+    class Meta:
+        model = RegistrationRequest
+        fields = [
+            'id',
+            'user',
+            'firebase_uid',
+            'full_name',
+            'email',
+            'phone',
+            'status',
+            'approved_employee_code',
+            'approved_department',
+            'department_name',
+            'approved_shift',
+            'shift_name',
+            'approved_designation',
+            'staff',
+            'reviewed_by',
+            'reviewed_by_name',
+            'reviewed_at',
+            'manager_notes',
+            'created_at',
+            'updated_at',
+        ]
+        read_only_fields = fields
+
+
+class RegistrationApproveSerializer(serializers.Serializer):
+    employee_code = serializers.CharField(max_length=30)
+    department = serializers.PrimaryKeyRelatedField(queryset=Department.objects.filter(is_active=True))
+    shift = serializers.PrimaryKeyRelatedField(
+        queryset=Shift.objects.filter(is_active=True),
+        required=False,
+        allow_null=True,
+    )
+    designation = serializers.CharField(max_length=100)
+    joining_date = serializers.DateField(required=False)
+    salary_type = serializers.ChoiceField(
+        choices=Staff.SalaryType.choices,
+        default=Staff.SalaryType.MONTHLY,
+        required=False,
+    )
+    monthly_salary = serializers.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        min_value=Decimal('0.00'),
+        required=False,
+        default=Decimal('0.00'),
+    )
+    phone = serializers.CharField(max_length=25, required=False, allow_blank=True)
+    manager_notes = serializers.CharField(required=False, allow_blank=True, default='')
+
+    def validate_employee_code(self, value: str) -> str:
+        cleaned = (value or '').strip().upper()
+        if not cleaned:
+            raise serializers.ValidationError('Employee code is required.')
+        if Staff.objects.filter(employee_code__iexact=cleaned).exists():
+            raise serializers.ValidationError('This employee code is already assigned to another staff member.')
+        return cleaned
+
+    def validate_designation(self, value: str) -> str:
+        cleaned = (value or '').strip()
+        if not cleaned:
+            raise serializers.ValidationError('Designation is required.')
+        return cleaned
+
+    def validate_phone(self, value: str) -> str:
+        if not value or not value.strip():
+            return ''
+        try:
+            return normalize_phone_e164(value, default_country_code='+91')
+        except DjangoValidationError as exc:
+            raise _drf_error(exc)
+
+
+class RegistrationRejectSerializer(serializers.Serializer):
+    manager_notes = serializers.CharField(required=False, allow_blank=True, default='')
+
+
+class ManagerCreateUserSerializer(serializers.Serializer):
+    full_name = serializers.CharField(max_length=150)
+    phone = serializers.CharField(max_length=25)
+    employee_code = serializers.CharField(max_length=30)
+    email = serializers.EmailField(max_length=254)
+    department = serializers.PrimaryKeyRelatedField(queryset=Department.objects.filter(is_active=True))
+    shift = serializers.PrimaryKeyRelatedField(
+        queryset=Shift.objects.filter(is_active=True),
+        required=False,
+        allow_null=True,
+    )
+    designation = serializers.CharField(max_length=100)
+    joining_date = serializers.DateField(required=False)
+    salary_type = serializers.ChoiceField(
+        choices=Staff.SalaryType.choices,
+        default=Staff.SalaryType.MONTHLY,
+        required=False,
+    )
+    monthly_salary = serializers.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        min_value=Decimal('0.00'),
+        required=False,
+        default=Decimal('0.00'),
+    )
+    temporary_password = serializers.CharField(write_only=True, min_length=8, max_length=128)
+    operation_id = serializers.CharField(required=False, allow_blank=True, max_length=100)
+
+    def validate_full_name(self, value: str) -> str:
+        try:
+            return normalize_full_name(value)
+        except DjangoValidationError as exc:
+            raise _drf_error(exc)
+
+    def validate_phone(self, value: str) -> str:
+        try:
+            normalized = normalize_phone_e164(value, default_country_code='+91')
+        except DjangoValidationError as exc:
+            raise _drf_error(exc)
+        if User.objects.filter(phone=normalized).exists():
+            raise serializers.ValidationError('A user with this phone number already exists.')
+        return normalized
+
+    def validate_email(self, value: str) -> str:
+        try:
+            normalized = normalize_email(value)
+        except DjangoValidationError as exc:
+            raise _drf_error(exc)
+        if User.objects.filter(email=normalized).exists():
+            raise serializers.ValidationError('A user with this email address already exists.')
+        return normalized
+
+    def validate_employee_code(self, value: str) -> str:
+        cleaned = (value or '').strip().upper()
+        if not cleaned:
+            raise serializers.ValidationError('Employee code is required.')
+        if Staff.objects.filter(employee_code__iexact=cleaned).exists():
+            raise serializers.ValidationError('This employee code is already in use.')
+        return cleaned
+
+    def validate_designation(self, value: str) -> str:
+        cleaned = (value or '').strip()
+        if not cleaned:
+            raise serializers.ValidationError('Designation is required.')
+        return cleaned
+
+    def validate_temporary_password(self, value: str) -> str:
+        return _validate_strong_password(value)
+
+
+class NotificationSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Notification
+        fields = [
+            'id',
+            'notification_type',
+            'title',
+            'message',
+            'payload',
+            'is_read',
+            'read_at',
+            'related_request',
+            'created_at',
+        ]
+        read_only_fields = fields
 
 
 def _generate_unique_username(email: str) -> str:

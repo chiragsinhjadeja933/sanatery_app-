@@ -262,6 +262,29 @@ class AuthRepository {
     return _firebaseAuth.sendPasswordResetEmail(email);
   }
 
+  Future<ApiResponse<UserModel>> confirmPasswordChanged() async {
+    final freshToken = await _firebaseAuth.getIdToken(forceRefresh: true);
+    if (freshToken != null && freshToken.isNotEmpty) {
+      await TokenStorage.saveIdToken(freshToken);
+    }
+    final response = await _apiClient.post<Map<String, dynamic>>(
+      ApiEndpoints.passwordChanged,
+      overrideToken: freshToken,
+      fromJson: (json) => json as Map<String, dynamic>,
+    );
+    if (response.success && response.data != null) {
+      final user = UserModel.fromJson(response.data!);
+      await TokenStorage.saveUser(user.toJson());
+      return ApiResponse.success(user, message: response.message);
+    }
+    return ApiResponse.error(
+      response.message,
+      errors: response.errors,
+      statusCode: response.statusCode,
+      code: response.code,
+    );
+  }
+
   Future<void> logout() async {
     try {
       final token = await _firebaseAuth.getIdToken(forceRefresh: false);

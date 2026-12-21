@@ -1,6 +1,6 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
-from .models import AuditLog, EmailOTP, User
+from .models import AuditLog, EmailOTP, Notification, RegistrationRequest, User, UserProvisioningOperation
 
 
 @admin.register(User)
@@ -72,3 +72,27 @@ class AuditLogAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return False
+
+
+@admin.register(RegistrationRequest)
+class RegistrationRequestAdmin(admin.ModelAdmin):
+    list_display = ('full_name', 'email', 'phone', 'status', 'approved_employee_code', 'reviewed_by', 'created_at')
+    list_filter = ('status',)
+    search_fields = ('full_name', 'email', 'phone', 'approved_employee_code')
+    readonly_fields = ('firebase_uid', 'created_at', 'updated_at', 'reviewed_at')
+
+
+@admin.register(Notification)
+class NotificationAdmin(admin.ModelAdmin):
+    list_display = ('recipient', 'notification_type', 'title', 'is_read', 'created_at')
+    list_filter = ('notification_type', 'is_read')
+    search_fields = ('title', 'message', 'recipient__email')
+    readonly_fields = ('created_at', 'read_at')
+
+
+@admin.register(UserProvisioningOperation)
+class UserProvisioningOperationAdmin(admin.ModelAdmin):
+    list_display = ('operation_id', 'email', 'employee_code', 'status', 'initiated_by', 'created_at')
+    list_filter = ('status',)
+    search_fields = ('operation_id', 'email', 'employee_code', 'firebase_uid')
+    readonly_fields = ('operation_id', 'payload_hash', 'firebase_uid', 'created_at', 'updated_at')

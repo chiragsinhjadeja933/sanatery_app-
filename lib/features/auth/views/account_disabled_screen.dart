@@ -41,9 +41,11 @@ class AccountDisabledScreen extends ConsumerWidget {
                     ),
                     const SizedBox(height: 18),
                     Text(
-                      (authState.errorMessage ?? '').toLowerCase().contains('suspend')
-                          ? 'Account Suspended'
-                          : 'Account Disabled',
+                      authState.status == AuthStatus.rejected
+                          ? 'Registration Not Approved'
+                          : (authState.errorMessage ?? '').toLowerCase().contains('suspend')
+                              ? 'Account Suspended'
+                              : 'Account Disabled',
                       textAlign: TextAlign.center,
                       style: const TextStyle(
                         fontSize: 20,

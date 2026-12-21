@@ -7,6 +7,7 @@ from typing import Any
 import firebase_admin
 from firebase_admin import auth as firebase_auth
 from firebase_admin import credentials
+from firebase_admin import messaging as firebase_messaging
 from django.conf import settings
 
 logger = logging.getLogger(__name__)
@@ -205,3 +206,55 @@ def generate_password_reset_link(email: str) -> str:
     except Exception as exc:
         logger.warning('Failed to generate password reset link: %s', type(exc).__name__)
         raise FirebaseServiceError('Unable to generate password recovery link.') from exc
+
+
+def delete_firebase_user(uid: str) -> bool:
+    """Safely deletes a newly provisioned Firebase user during compensating rollback."""
+    if not uid:
+        return True
+    app = get_firebase_app()
+    try:
+        firebase_auth.delete_user(uid, app=app)
+        return True
+    except firebase_auth.UserNotFoundError:
+        return True
+    except Exception as exc:
+        logger.warning('Failed to delete Firebase user uid=%s: %s', uid, type(exc).__name__)
+        return False
+
+
+def set_firebase_user_disabled(uid: str, disabled: bool) -> bool:
+    """Synchronizes disabled flag on Firebase Auth account when toggled by admin/manager."""
+    if not uid:
+        return False
+    app = get_firebase_app()
+    try:
+        firebase_auth.update_user(uid, disabled=disabled, app=app)
+        return True
+    except Exception as exc:
+        logger.warning('Failed to update Firebase disabled=%s for uid=%s: %s', disabled, uid, type(exc).__name__)
+        return False
+
+
+def send_fcm_push_notification(
+    tokens: list[str],
+    title: str,
+    body: str,
+    data: dict[str, str] | None = None,
+) -> int:
+    """Best-effort FCM multicast push notification; never raises out."""
+    cleaned_tokens = [t.strip() for t in (tokens or []) if t and t.strip()]
+    if not cleaned_tokens:
+        return 0
+    try:
+        app = get_firebase_app()
+        msg = firebase_messaging.MulticastMessage(
+            notification=firebase_messaging.Notification(title=title, body=body),
+            data={str(k): str(v) for k, v in (data or {}).items()},
+            tokens=cleaned_tokens[:500],
+        )
+        batch_res = firebase_messaging.send_each_for_multicast(msg, app=app)
+        return int(getattr(batch_res, 'success_count', 0))
+    except Exception as exc:
+        logger.warning('FCM push delivery skipped/failed: %s', type(exc).__name__)
+        return 0

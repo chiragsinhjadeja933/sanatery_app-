@@ -40,7 +40,9 @@ enum UserRole {
 
 enum AccountStatus {
   pendingVerification,
+  pendingApproval,
   active,
+  rejected,
   suspended,
   disabled;
 
@@ -48,6 +50,10 @@ enum AccountStatus {
     switch (value?.toUpperCase()) {
       case 'PENDING_VERIFICATION':
         return AccountStatus.pendingVerification;
+      case 'PENDING_APPROVAL':
+        return AccountStatus.pendingApproval;
+      case 'REJECTED':
+        return AccountStatus.rejected;
       case 'SUSPENDED':
         return AccountStatus.suspended;
       case 'DISABLED':
@@ -62,8 +68,12 @@ enum AccountStatus {
     switch (this) {
       case AccountStatus.pendingVerification:
         return 'Pending';
+      case AccountStatus.pendingApproval:
+        return 'Pending Approval';
       case AccountStatus.active:
         return 'Active';
+      case AccountStatus.rejected:
+        return 'Rejected';
       case AccountStatus.suspended:
         return 'Suspended';
       case AccountStatus.disabled:
@@ -75,8 +85,12 @@ enum AccountStatus {
     switch (this) {
       case AccountStatus.pendingVerification:
         return 'PENDING_VERIFICATION';
+      case AccountStatus.pendingApproval:
+        return 'PENDING_APPROVAL';
       case AccountStatus.active:
         return 'ACTIVE';
+      case AccountStatus.rejected:
+        return 'REJECTED';
       case AccountStatus.suspended:
         return 'SUSPENDED';
       case AccountStatus.disabled:
@@ -99,6 +113,8 @@ class UserModel {
   final bool emailVerified;
   final bool phoneVerified;
   final AccountStatus accountStatus;
+  final bool mustChangePassword;
+  final int unreadNotificationsCount;
   final bool isActive;
   final String? dateJoined;
 
@@ -116,6 +132,8 @@ class UserModel {
     this.emailVerified = false,
     this.phoneVerified = false,
     this.accountStatus = AccountStatus.active,
+    this.mustChangePassword = false,
+    this.unreadNotificationsCount = 0,
     this.isActive = true,
     this.dateJoined,
   }) : _fullNameRaw = fullName;
@@ -132,7 +150,8 @@ class UserModel {
   bool get isUser => role == UserRole.user;
   bool get isUserRole => role == UserRole.user;
   bool get isManagerOrAdmin => role == UserRole.admin || role == UserRole.manager;
-  bool get isOperational => isActive && accountStatus == AccountStatus.active;
+  bool get isOperational =>
+      isActive && accountStatus == AccountStatus.active && !mustChangePassword;
   bool get isFullyVerified => emailVerified && phoneVerified;
 
   factory UserModel.fromJson(Map<String, dynamic> json) {
@@ -150,6 +169,9 @@ class UserModel {
       emailVerified: json['email_verified'] as bool? ?? false,
       phoneVerified: json['phone_verified'] as bool? ?? false,
       accountStatus: AccountStatus.fromString(json['account_status'] as String?),
+      mustChangePassword: json['must_change_password'] as bool? ?? false,
+      unreadNotificationsCount:
+          json['unread_notifications_count'] as int? ?? 0,
       isActive: json['is_active'] as bool? ?? true,
       dateJoined: json['date_joined'] as String?,
     );
@@ -170,6 +192,8 @@ class UserModel {
       'email_verified': emailVerified,
       'phone_verified': phoneVerified,
       'account_status': accountStatus.apiValue,
+      'must_change_password': mustChangePassword,
+      'unread_notifications_count': unreadNotificationsCount,
       'is_active': isActive,
       'date_joined': dateJoined,
     };

@@ -6,6 +6,10 @@ import '../../../core/widgets/status_badge.dart';
 import '../../advances/views/advances_list_screen.dart';
 import '../../attendance/views/daily_roster_screen.dart';
 import '../../auth/providers/auth_provider.dart';
+import '../../auth/providers/onboarding_provider.dart';
+import '../../auth/views/manager_add_user_screen.dart';
+import '../../auth/views/notifications_screen.dart';
+import '../../auth/views/registration_approvals_screen.dart';
 import '../../auth/views/users_screen.dart';
 import '../../departments/views/departments_screen.dart';
 import '../../employee/views/employee_self_service_screens.dart';
@@ -68,6 +72,10 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
     final authState = ref.watch(authProvider);
     final user = authState.user;
     final isManagerOrAdmin = user?.isManagerOrAdmin ?? false;
+    final notifState = ref.watch(notificationsProvider);
+    final unreadCount = notifState.notifications.isNotEmpty
+        ? notifState.unreadCount
+        : (user?.unreadNotificationsCount ?? 0);
 
     final pages = isManagerOrAdmin
         ? <Widget>[
@@ -321,6 +329,45 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
                         );
                       },
                     ),
+                    ListTile(
+                      leading: const Icon(
+                        Icons.how_to_reg_outlined,
+                        color: AppColors.primary,
+                      ),
+                      title: const Text('Pending Approvals'),
+                      trailing: unreadCount > 0
+                          ? StatusBadge(
+                              text: '$unreadCount',
+                              type: BadgeType.pending,
+                            )
+                          : null,
+                      onTap: () {
+                        Navigator.pop(context);
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) =>
+                                const RegistrationApprovalsScreen(),
+                          ),
+                        );
+                      },
+                    ),
+                    ListTile(
+                      leading: const Icon(
+                        Icons.person_add_alt_1_outlined,
+                        color: AppColors.primary,
+                      ),
+                      title: const Text('Add User & Staff'),
+                      onTap: () {
+                        Navigator.pop(context);
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const ManagerAddUserScreen(),
+                          ),
+                        );
+                      },
+                    ),
                   ] else ...[
                     ListTile(
                       leading: const Icon(
@@ -403,6 +450,54 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
             ),
 
             const Divider(),
+
+            ListTile(
+              leading: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  const Icon(
+                    Icons.notifications_outlined,
+                    color: AppColors.textPrimary,
+                  ),
+                  if (unreadCount > 0)
+                    Positioned(
+                      right: -4,
+                      top: -4,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5,
+                          vertical: 1,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.danger,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          unreadCount > 99 ? '99+' : '$unreadCount',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              title: const Text(
+                'Notifications',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
+              onTap: () {
+                Navigator.pop(context);
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const NotificationsScreen(),
+                  ),
+                );
+              },
+            ),
 
             ListTile(
               leading: const Icon(

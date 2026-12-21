@@ -251,6 +251,59 @@ class FirebaseAuthService {
     }
   }
 
+  Future<FirebaseAuthResult> updatePassword({
+    required String newPassword,
+    String? currentPassword,
+  }) async {
+    final user = currentUser;
+    if (user == null) {
+      return const FirebaseAuthResult(
+        success: false,
+        errorMessage:
+            'Your session expired. Please sign in again to change your password.',
+        errorCode: 'no-current-user',
+      );
+    }
+
+    try {
+      await user.updatePassword(newPassword);
+      final token = await user.getIdToken(true);
+      return FirebaseAuthResult(success: true, user: user, idToken: token);
+    } on FirebaseAuthException catch (e) {
+      if (e.code == 'requires-recent-login' &&
+          currentPassword != null &&
+          currentPassword.isNotEmpty &&
+          user.email != null) {
+        try {
+          final cred = EmailAuthProvider.credential(
+            email: user.email!,
+            password: currentPassword,
+          );
+          await user.reauthenticateWithCredential(cred);
+          await user.updatePassword(newPassword);
+          final token = await user.getIdToken(true);
+          return FirebaseAuthResult(success: true, user: user, idToken: token);
+        } on FirebaseAuthException catch (inner) {
+          return FirebaseAuthResult(
+            success: false,
+            errorMessage: mapFirebaseError(inner),
+            errorCode: inner.code,
+          );
+        }
+      }
+      return FirebaseAuthResult(
+        success: false,
+        errorMessage: mapFirebaseError(e),
+        errorCode: e.code,
+      );
+    } catch (_) {
+      return const FirebaseAuthResult(
+        success: false,
+        errorMessage: 'Unable to update password right now. Please try again.',
+      );
+    }
+  }
+
   Future<void> signOut() async {
     final auth = _authOrNull;
     if (auth == null) return;

@@ -11,7 +11,9 @@ class User(AbstractUser):
 
     class AccountStatus(models.TextChoices):
         PENDING_VERIFICATION = 'PENDING_VERIFICATION', 'Pending Verification'
+        PENDING_APPROVAL = 'PENDING_APPROVAL', 'Pending Approval'
         ACTIVE = 'ACTIVE', 'Active'
+        REJECTED = 'REJECTED', 'Rejected'
         SUSPENDED = 'SUSPENDED', 'Suspended'
         DISABLED = 'DISABLED', 'Disabled'
 
@@ -53,6 +55,34 @@ class User(AbstractUser):
         db_index=True,
         help_text='Lifecycle status controlling application access.',
     )
+    must_change_password = models.BooleanField(
+        default=False,
+        db_index=True,
+        help_text='True when account was provisioned with a temporary password and must update it on first login.',
+    )
+    password_changed_at = models.DateTimeField(null=True, blank=True)
+    approved_by = models.ForeignKey(
+        'self',
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='approved_users',
+    )
+    approved_at = models.DateTimeField(null=True, blank=True)
+    rejected_by = models.ForeignKey(
+        'self',
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='rejected_users',
+    )
+    rejected_at = models.DateTimeField(null=True, blank=True)
+    fcm_token = models.CharField(
+        max_length=512,
+        blank=True,
+        default='',
+        help_text='Optional Firebase Cloud Messaging device registration token.',
+    )
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
@@ -76,7 +106,9 @@ class User(AbstractUser):
                 condition=Q(
                     account_status__in=[
                         'PENDING_VERIFICATION',
+                        'PENDING_APPROVAL',
                         'ACTIVE',
+                        'REJECTED',
                         'SUSPENDED',
                         'DISABLED',
                     ]
@@ -101,7 +133,11 @@ class User(AbstractUser):
 
     @property
     def is_operational(self) -> bool:
-        return bool(self.is_active and self.account_status == self.AccountStatus.ACTIVE)
+        return bool(
+            self.is_active
+            and self.account_status == self.AccountStatus.ACTIVE
+            and not self.must_change_password
+        )
 
     @property
     def is_admin(self):
@@ -181,6 +217,9 @@ class AuditLog(models.Model):
         ACCOUNT_SUSPENDED = 'ACCOUNT_SUSPENDED', 'Account Suspended'
         ACCOUNT_DEACTIVATED = 'ACCOUNT_DEACTIVATED', 'Account Deactivated'
         PASSWORD_RESET_INITIATED = 'PASSWORD_RESET_INITIATED', 'Password Reset Initiated'
+        REGISTRATION_APPROVED = 'REGISTRATION_APPROVED', 'Registration Approved'
+        REGISTRATION_REJECTED = 'REGISTRATION_REJECTED', 'Registration Rejected'
+        PASSWORD_CHANGED = 'PASSWORD_CHANGED', 'Password Changed'
 
     actor = models.ForeignKey(
         User,
@@ -213,3 +252,180 @@ class AuditLog(models.Model):
 
     def __str__(self):
         return f'AuditLog({self.action}, actor={self.actor_id}, target={self.target_user_id})'
+
+
+class RegistrationRequest(models.Model):
+    """Manager approval request created by onboarding self-registration flow."""
+
+    class Status(models.TextChoices):
+        PENDING = 'PENDING', 'Pending'
+        APPROVED = 'APPROVED', 'Approved'
+        REJECTED = 'REJECTED', 'Rejected'
+
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name='registration_requests',
+    )
+    firebase_uid = models.CharField(max_length=128, db_index=True)
+    full_name = models.CharField(max_length=150)
+    email = models.EmailField(max_length=254, db_index=True)
+    phone = models.CharField(max_length=20, blank=True, default='')
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.PENDING,
+        db_index=True,
+    )
+    approved_employee_code = models.CharField(max_length=30, blank=True, default='')
+    approved_department = models.ForeignKey(
+        'departments.Department',
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    approved_shift = models.ForeignKey(
+        'shifts.Shift',
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    approved_designation = models.CharField(max_length=100, blank=True, default='')
+    staff = models.ForeignKey(
+        'staff.Staff',
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='registration_requests',
+    )
+    reviewed_by = models.ForeignKey(
+        User,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='reviewed_registration_requests',
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    manager_notes = models.TextField(blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'registration_requests'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'RegistrationRequest({self.email}, {self.status})'
+
+
+class Notification(models.Model):
+    """Durable in-app notifications scoped strictly per recipient user."""
+
+    class Type(models.TextChoices):
+        REGISTRATION_PENDING = 'REGISTRATION_PENDING', 'Registration Pending Approval'
+        REGISTRATION_APPROVED = 'REGISTRATION_APPROVED', 'Registration Approved'
+        REGISTRATION_REJECTED = 'REGISTRATION_REJECTED', 'Registration Rejected'
+        USER_PROVISIONED = 'USER_PROVISIONED', 'Account Created'
+        SYSTEM = 'SYSTEM', 'System'
+
+    recipient = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name='notifications',
+        db_index=True,
+    )
+    notification_type = models.CharField(
+        max_length=40,
+        choices=Type.choices,
+        db_index=True,
+    )
+    title = models.CharField(max_length=150)
+    message = models.TextField()
+    payload = models.JSONField(default=dict, blank=True)
+    is_read = models.BooleanField(default=False, db_index=True)
+    read_at = models.DateTimeField(null=True, blank=True)
+    related_user = models.ForeignKey(
+        User,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='related_notifications',
+    )
+    related_request = models.ForeignKey(
+        RegistrationRequest,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='notifications',
+    )
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        db_table = 'notifications'
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(
+                fields=['recipient', 'is_read', '-created_at'],
+                name='notif_recipient_unread_idx',
+            ),
+        ]
+
+    def __str__(self):
+        return f'Notification(to={self.recipient_id}, type={self.notification_type}, read={self.is_read})'
+
+
+class UserProvisioningOperation(models.Model):
+    """
+    Idempotency & compensating-rollback ledger for manager-created user+staff accounts.
+    Never stores passwords or secret tokens.
+    """
+
+    class Status(models.TextChoices):
+        STARTED = 'STARTED', 'Started'
+        SUCCEEDED = 'SUCCEEDED', 'Succeeded'
+        COMPENSATED = 'COMPENSATED', 'Compensated'
+        COMPENSATION_FAILED = 'COMPENSATION_FAILED', 'Compensation Failed'
+
+    operation_id = models.CharField(max_length=100, unique=True, db_index=True)
+    initiated_by = models.ForeignKey(
+        User,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='provisioning_operations',
+    )
+    payload_hash = models.CharField(max_length=64)
+    email = models.EmailField(max_length=254, db_index=True)
+    employee_code = models.CharField(max_length=30, db_index=True)
+    status = models.CharField(
+        max_length=24,
+        choices=Status.choices,
+        default=Status.STARTED,
+    )
+    firebase_uid = models.CharField(max_length=128, blank=True, default='')
+    created_user = models.ForeignKey(
+        User,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='provisioning_records',
+    )
+    created_staff = models.ForeignKey(
+        'staff.Staff',
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='provisioning_records',
+    )
+    error_summary = models.TextField(blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'user_provisioning_operations'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'UserProvisioningOperation({self.operation_id}, {self.status})'

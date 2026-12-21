@@ -28,12 +28,14 @@ class _StaffFormScreenState extends ConsumerState<StaffFormScreen> {
   late final TextEditingController _phoneController;
   late final TextEditingController _desigController;
   late final TextEditingController _salaryController;
-  late final TextEditingController _otRateController;
-  
+  late final TextEditingController _salaryReasonController;
+
   DateTime _joiningDate = DateTime.now();
+  DateTime _salaryEffectiveDate = DateTime.now();
   int? _selectedDepartmentId;
   int? _selectedShiftId;
   bool _isSaving = false;
+  String? _submitError;
 
   @override
   void initState() {
@@ -44,11 +46,12 @@ class _StaffFormScreenState extends ConsumerState<StaffFormScreen> {
     _phoneController = TextEditingController(text: s?.phone ?? '');
     _desigController = TextEditingController(text: s?.designation ?? '');
     _salaryController = TextEditingController(
-      text: s != null ? s.monthlySalary.toStringAsFixed(0) : '25000',
+      text: s != null ? s.monthlySalary.toStringAsFixed(2) : '25000',
     );
-    _otRateController = TextEditingController(
-      text: s != null ? s.overtimeRate.toStringAsFixed(0) : '100',
-    );
+    _salaryReasonController = TextEditingController();
+    _salaryController.addListener(() {
+      if (mounted) setState(() {});
+    });
 
     if (s != null) {
       _selectedDepartmentId = s.departmentId;
@@ -66,7 +69,7 @@ class _StaffFormScreenState extends ConsumerState<StaffFormScreen> {
     _phoneController.dispose();
     _desigController.dispose();
     _salaryController.dispose();
-    _otRateController.dispose();
+    _salaryReasonController.dispose();
     super.dispose();
   }
 
@@ -82,37 +85,31 @@ class _StaffFormScreenState extends ConsumerState<StaffFormScreen> {
     }
   }
 
-  void _autoSet15xOtRate(List<dynamic> shifts) {
-    final salary = double.tryParse(_salaryController.text.trim()) ?? 0;
-    if (salary <= 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter a valid monthly salary first')),
-      );
-      return;
+  Future<void> _pickSalaryEffectiveDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _salaryEffectiveDate,
+      firstDate: DateTime(2000),
+      lastDate: DateTime(2100),
+    );
+    if (picked != null) {
+      setState(() => _salaryEffectiveDate = picked);
     }
-    double shiftHours = 8.0;
-    if (_selectedShiftId != null) {
-      final s = shifts.where((e) => e.id == _selectedShiftId).firstOrNull;
-      if (s != null && s.durationHours > 0) {
-        shiftHours = s.durationHours;
-      }
-    }
-    final hourlyRate = salary / (30.0 * shiftHours);
-    final ot15x = hourlyRate * 1.5;
-    setState(() {
-      _otRateController.text = ot15x.toStringAsFixed(2);
-    });
   }
 
   Future<void> _saveStaff() async {
+    setState(() => _submitError = null);
     if (!(_formKey.currentState?.validate() ?? false)) return;
     if (_selectedDepartmentId == null) {
+      setState(() => _submitError = 'Please select a department');
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Please select a department')),
       );
       return;
     }
 
+    final isManagerOrAdmin =
+        ref.read(authProvider).user?.isManagerOrAdmin ?? false;
     setState(() => _isSaving = true);
 
     final isEditing = widget.staff != null;
@@ -127,13 +124,26 @@ class _StaffFormScreenState extends ConsumerState<StaffFormScreen> {
         'department': _selectedDepartmentId,
         'shift': _selectedShiftId,
         'joining_date': Formatters.formatApiDate(_joiningDate),
-        'monthly_salary': double.tryParse(_salaryController.text.trim()) ?? 0,
-        'overtime_rate': double.tryParse(_otRateController.text.trim()) ?? 0,
       };
-      ok = await ref.read(staffProvider.notifier).updateStaff(
-            widget.staff!.id,
-            updateData,
+      if (isManagerOrAdmin) {
+        final enteredSalary =
+            double.tryParse(_salaryController.text.trim()) ?? 0;
+        final salaryChanged =
+            (enteredSalary - widget.staff!.monthlySalary).abs() >= 0.005;
+        updateData['monthly_salary'] = enteredSalary.toStringAsFixed(2);
+        if (salaryChanged) {
+          updateData['effective_from'] = Formatters.formatApiDate(
+            _salaryEffectiveDate,
           );
+          final reason = _salaryReasonController.text.trim();
+          if (reason.isNotEmpty) {
+            updateData['salary_change_reason'] = reason;
+          }
+        }
+      }
+      ok = await ref
+          .read(staffProvider.notifier)
+          .updateStaff(widget.staff!.id, updateData);
     } else {
       final newStaff = StaffModel(
         id: 0,
@@ -146,21 +156,42 @@ class _StaffFormScreenState extends ConsumerState<StaffFormScreen> {
         designation: _desigController.text.trim(),
         shiftId: _selectedShiftId,
         salaryType: 'MONTHLY',
-        monthlySalary: double.tryParse(_salaryController.text.trim()) ?? 0,
-        overtimeRate: double.tryParse(_otRateController.text.trim()) ?? 0,
+        monthlySalary: isManagerOrAdmin
+            ? (double.tryParse(_salaryController.text.trim()) ?? 0)
+            : 0,
         dailySalary: 0,
         status: 'ACTIVE',
       );
       ok = await ref.read(staffProvider.notifier).createStaff(newStaff);
     }
 
-    setState(() => _isSaving = false);
+    if (!mounted) return;
+    final staffState = ref.read(staffProvider);
+    setState(() {
+      _isSaving = false;
+      if (!ok) {
+        _submitError =
+            staffState.errorMessage ?? 'Unable to save employee changes';
+      }
+    });
 
-    if (ok && mounted) {
+    if (ok) {
+      final recalcCount =
+          staffState.lastUpdatedStaff?.recalculatedDraftPayrolls.length ?? 0;
+      final successMsg = isEditing
+          ? (recalcCount > 0
+                ? 'Employee updated ($recalcCount draft payroll(s) recalculated)'
+                : 'Employee updated')
+          : 'Employee registered successfully';
       Navigator.pop(context, true);
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(successMsg)));
+    } else {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(isEditing ? 'Employee updated' : 'Employee registered successfully'),
+          content: Text(_submitError ?? 'Unable to save employee changes'),
+          backgroundColor: AppColors.danger,
         ),
       );
     }
@@ -171,7 +202,7 @@ class _StaffFormScreenState extends ConsumerState<StaffFormScreen> {
     final deptState = ref.watch(departmentProvider);
     final shiftState = ref.watch(shiftProvider);
     final authState = ref.watch(authProvider);
-    final isAdmin = authState.user?.isAdmin ?? false;
+    final isManagerOrAdmin = authState.user?.isManagerOrAdmin ?? false;
     final isEditing = widget.staff != null;
 
     // Auto select first department if none selected
@@ -222,7 +253,8 @@ class _StaffFormScreenState extends ConsumerState<StaffFormScreen> {
                             label: 'Employee Code',
                             controller: _codeController,
                             hint: 'EMP007',
-                            validator: (v) => Validators.requiredField(v, 'Employee Code'),
+                            validator: (v) =>
+                                Validators.requiredField(v, 'Employee Code'),
                           ),
                         ),
                         const SizedBox(width: 12),
@@ -243,14 +275,16 @@ class _StaffFormScreenState extends ConsumerState<StaffFormScreen> {
                       label: 'Full Name',
                       controller: _nameController,
                       hint: 'e.g. Ramesh Patel',
-                      validator: (v) => Validators.requiredField(v, 'Full Name'),
+                      validator: (v) =>
+                          Validators.requiredField(v, 'Full Name'),
                     ),
                     const SizedBox(height: 16),
                     CustomTextField(
                       label: 'Designation / Role',
                       controller: _desigController,
                       hint: 'e.g. Machine Operator, Helper, QC Lead',
-                      validator: (v) => Validators.requiredField(v, 'Designation'),
+                      validator: (v) =>
+                          Validators.requiredField(v, 'Designation'),
                     ),
                     const SizedBox(height: 16),
 
@@ -268,7 +302,10 @@ class _StaffFormScreenState extends ConsumerState<StaffFormScreen> {
                       onTap: _pickDate,
                       borderRadius: BorderRadius.circular(12),
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 14,
+                        ),
                         decoration: BoxDecoration(
                           color: Colors.white,
                           borderRadius: BorderRadius.circular(12),
@@ -285,7 +322,11 @@ class _StaffFormScreenState extends ConsumerState<StaffFormScreen> {
                                 color: AppColors.textPrimary,
                               ),
                             ),
-                            const Icon(Icons.calendar_today_outlined, size: 18, color: AppColors.textSecondary),
+                            const Icon(
+                              Icons.calendar_today_outlined,
+                              size: 18,
+                              color: AppColors.textSecondary,
+                            ),
                           ],
                         ),
                       ),
@@ -320,19 +361,36 @@ class _StaffFormScreenState extends ConsumerState<StaffFormScreen> {
                     // Department Dropdown
                     const Text(
                       'Department',
-                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                     const SizedBox(height: 6),
                     DropdownButtonFormField<int>(
-                      initialValue: _selectedDepartmentId,
-                      decoration: const InputDecoration(contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 12)),
+                      key: ValueKey(
+                        'dept_${deptState.departments.length}_$_selectedDepartmentId',
+                      ),
+                      initialValue:
+                          deptState.departments.any(
+                            (d) => d.id == _selectedDepartmentId,
+                          )
+                          ? _selectedDepartmentId
+                          : null,
+                      decoration: const InputDecoration(
+                        contentPadding: EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 12,
+                        ),
+                      ),
                       items: deptState.departments.map((dept) {
                         return DropdownMenuItem<int>(
                           value: dept.id,
                           child: Text(dept.name),
                         );
                       }).toList(),
-                      onChanged: (val) => setState(() => _selectedDepartmentId = val),
+                      onChanged: (val) =>
+                          setState(() => _selectedDepartmentId = val),
                     ),
 
                     const SizedBox(height: 16),
@@ -340,22 +398,42 @@ class _StaffFormScreenState extends ConsumerState<StaffFormScreen> {
                     // Shift Dropdown
                     const Text(
                       'Work Shift',
-                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                     const SizedBox(height: 6),
                     DropdownButtonFormField<int?>(
-                      initialValue: _selectedShiftId,
-                      decoration: const InputDecoration(contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 12)),
+                      key: ValueKey(
+                        'shift_${shiftState.shifts.length}_$_selectedShiftId',
+                      ),
+                      initialValue:
+                          shiftState.shifts.any((s) => s.id == _selectedShiftId)
+                          ? _selectedShiftId
+                          : null,
+                      decoration: const InputDecoration(
+                        contentPadding: EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 12,
+                        ),
+                      ),
                       items: [
-                        const DropdownMenuItem<int?>(value: null, child: Text('No Specific Shift')),
+                        const DropdownMenuItem<int?>(
+                          value: null,
+                          child: Text('No Specific Shift'),
+                        ),
                         ...shiftState.shifts.map((shift) {
                           return DropdownMenuItem<int?>(
                             value: shift.id,
-                            child: Text('${shift.name} (${shift.formattedSchedule})'),
+                            child: Text(
+                              '${shift.name} (${shift.formattedSchedule})',
+                            ),
                           );
                         }),
                       ],
-                      onChanged: (val) => setState(() => _selectedShiftId = val),
+                      onChanged: (val) =>
+                          setState(() => _selectedShiftId = val),
                     ),
                   ],
                 ),
@@ -363,76 +441,127 @@ class _StaffFormScreenState extends ConsumerState<StaffFormScreen> {
 
               const SizedBox(height: 16),
 
-              // Compensation & Overtime Card (Admin only edit)
-              Container(
-                padding: const EdgeInsets.all(20),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: AppColors.cardBorder),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          'Compensation & Rates',
-                          style: GoogleFonts.outfit(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.textPrimary,
-                          ),
-                        ),
-                        if (!isAdmin)
-                          const Text(
-                            '(Admin restricted)',
-                            style: TextStyle(fontSize: 12, color: AppColors.textTertiary),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: CustomTextField(
-                            label: 'Monthly Base Salary (₹)',
-                            controller: _salaryController,
-                            keyboardType: TextInputType.number,
-                            readOnly: !isAdmin,
-                            validator: (v) => Validators.numericField(v, 'Monthly Salary'),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: CustomTextField(
-                            label: 'Overtime Rate / hr (₹)',
-                            controller: _otRateController,
-                            keyboardType: TextInputType.number,
-                            readOnly: !isAdmin,
-                            validator: (v) => Validators.numericField(v, 'Overtime Rate'),
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (isAdmin) ...[
-                      const SizedBox(height: 8),
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: TextButton.icon(
-                          onPressed: () => _autoSet15xOtRate(shiftState.shifts),
-                          icon: const Icon(Icons.calculate_outlined, size: 16, color: AppColors.primary),
-                          label: const Text(
-                            'Auto-calculate 1.5× OT Rate',
-                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.primary),
-                          ),
+              // Compensation (Admin & Manager only)
+              if (isManagerOrAdmin)
+                Container(
+                  padding: const EdgeInsets.all(20),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: AppColors.cardBorder),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Compensation',
+                        style: GoogleFonts.outfit(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.textPrimary,
                         ),
                       ),
+                      const SizedBox(height: 16),
+                      CustomTextField(
+                        label: 'Monthly Base Salary (₹)',
+                        controller: _salaryController,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        validator: (v) =>
+                            Validators.numericField(v, 'Monthly Salary'),
+                      ),
+                      const SizedBox(height: 10),
+                      Builder(
+                        builder: (context) {
+                          final enteredSalary =
+                              double.tryParse(_salaryController.text.trim()) ??
+                              0;
+                          final clampedSalary = enteredSalary < 0
+                              ? 0.0
+                              : enteredSalary;
+                          double shiftHours = widget.staff?.shiftHours ?? 8.0;
+                          if (_selectedShiftId != null) {
+                            final matchedShift = shiftState.shifts
+                                .where((e) => e.id == _selectedShiftId)
+                                .firstOrNull;
+                            if (matchedShift != null &&
+                                matchedShift.durationHours > 0) {
+                              shiftHours = matchedShift.durationHours;
+                            }
+                          }
+                          final dailyPreview = clampedSalary / 30.0;
+                          final hourlyPreview = shiftHours > 0
+                              ? dailyPreview / shiftHours
+                              : 0.0;
+                          return Text(
+                            'Daily Rate (30-day): ${Formatters.formatCurrency(dailyPreview)}  •  '
+                            'Hourly Rate: ${Formatters.formatCurrency(hourlyPreview, showDecimals: true)}',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.textSecondary,
+                            ),
+                          );
+                        },
+                      ),
+                      if (isEditing) ...[
+                        const SizedBox(height: 14),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text(
+                              'Salary Effective From',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.textSecondary,
+                              ),
+                            ),
+                            TextButton.icon(
+                              onPressed: _pickSalaryEffectiveDate,
+                              icon: const Icon(
+                                Icons.calendar_today_outlined,
+                                size: 16,
+                              ),
+                              label: Text(
+                                Formatters.formatDate(_salaryEffectiveDate),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        CustomTextField(
+                          label: 'Salary Change Reason (Optional)',
+                          controller: _salaryReasonController,
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
-              ),
+
+              if (_submitError != null) ...[
+                const SizedBox(height: 16),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppColors.danger.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: AppColors.danger.withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: Text(
+                    _submitError!,
+                    style: const TextStyle(
+                      color: AppColors.danger,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
 
               const SizedBox(height: 24),
 

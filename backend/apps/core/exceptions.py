@@ -1,3 +1,5 @@
+import logging
+
 from django.db import IntegrityError
 from rest_framework import status
 from rest_framework.exceptions import (
@@ -9,6 +11,8 @@ from rest_framework.exceptions import (
 )
 from rest_framework.response import Response
 from rest_framework.views import exception_handler
+
+logger = logging.getLogger(__name__)
 
 
 def custom_exception_handler(exc, context):
@@ -29,11 +33,19 @@ def custom_exception_handler(exc, context):
         if isinstance(exc, (NotAuthenticated, AuthenticationFailed)):
             detail_code = getattr(exc, 'get_codes', lambda: None)()
             code = detail_code if isinstance(detail_code, str) else 'authentication_failed'
-            message = str(exc.detail) if isinstance(exc.detail, str) else 'Authentication credentials were not provided or are invalid.'
+            message = (
+                str(exc.detail)
+                if isinstance(exc.detail, str)
+                else 'Authentication credentials were not provided or are invalid.'
+            )
         elif isinstance(exc, PermissionDenied):
             detail_code = getattr(exc, 'get_codes', lambda: None)()
             code = detail_code if isinstance(detail_code, str) else 'permission_denied'
-            message = str(exc.detail) if isinstance(exc.detail, str) else 'You do not have permission to perform this action.'
+            message = (
+                str(exc.detail)
+                if isinstance(exc.detail, str)
+                else 'You do not have permission to perform this action.'
+            )
         elif isinstance(exc, Throttled):
             code = 'rate_limited'
             wait = getattr(exc, 'wait', None)
@@ -59,7 +71,9 @@ def custom_exception_handler(exc, context):
         response.data = custom_data
         return response
 
+    # Handle database integrity errors gracefully without leaking internal DB schema details
     if isinstance(exc, IntegrityError):
+        logger.warning('Database integrity error handled at API boundary: %s', type(exc).__name__)
         err_msg = str(exc).lower()
         user_message = 'A database constraint violation occurred.'
         if 'unique' in err_msg or 'duplicate' in err_msg:

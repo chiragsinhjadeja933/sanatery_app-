@@ -26,7 +26,9 @@ class StaffFilterState {
   }) {
     return StaffFilterState(
       search: search ?? this.search,
-      departmentId: clearDepartment ? null : (departmentId ?? this.departmentId),
+      departmentId: clearDepartment
+          ? null
+          : (departmentId ?? this.departmentId),
       shiftId: clearShift ? null : (shiftId ?? this.shiftId),
       status: clearStatus ? null : (status ?? this.status),
     );
@@ -38,12 +40,14 @@ class StaffState {
   final StaffFilterState filter;
   final bool isLoading;
   final String? errorMessage;
+  final StaffModel? lastUpdatedStaff;
 
   StaffState({
     required this.staffList,
     required this.filter,
     required this.isLoading,
     this.errorMessage,
+    this.lastUpdatedStaff,
   });
 
   factory StaffState.initial() {
@@ -52,6 +56,7 @@ class StaffState {
       filter: StaffFilterState(),
       isLoading: false,
       errorMessage: null,
+      lastUpdatedStaff: null,
     );
   }
 
@@ -61,12 +66,17 @@ class StaffState {
     bool? isLoading,
     String? errorMessage,
     bool clearError = false,
+    StaffModel? lastUpdatedStaff,
+    bool clearLastUpdated = false,
   }) {
     return StaffState(
       staffList: staffList ?? this.staffList,
       filter: filter ?? this.filter,
       isLoading: isLoading ?? this.isLoading,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+      lastUpdatedStaff: clearLastUpdated
+          ? null
+          : (lastUpdatedStaff ?? this.lastUpdatedStaff),
     );
   }
 }
@@ -88,22 +98,14 @@ class StaffNotifier extends StateNotifier<StaffState> {
     );
 
     if (response.success && response.data != null) {
-      state = state.copyWith(
-        staffList: response.data!,
-        isLoading: false,
-      );
+      state = state.copyWith(staffList: response.data!, isLoading: false);
     } else {
-      state = state.copyWith(
-        isLoading: false,
-        errorMessage: response.message,
-      );
+      state = state.copyWith(isLoading: false, errorMessage: response.message);
     }
   }
 
   void updateSearch(String query) {
-    state = state.copyWith(
-      filter: state.filter.copyWith(search: query),
-    );
+    state = state.copyWith(filter: state.filter.copyWith(search: query));
     fetchStaffList();
   }
 
@@ -128,20 +130,34 @@ class StaffNotifier extends StateNotifier<StaffState> {
   }
 
   Future<bool> createStaff(StaffModel staff) async {
+    state = state.copyWith(clearError: true, clearLastUpdated: true);
     final response = await _repository.createStaff(staff);
     if (response.success) {
+      state = state.copyWith(lastUpdatedStaff: response.data);
       await fetchStaffList();
       return true;
     }
+    state = state.copyWith(
+      errorMessage: response.message.isNotEmpty
+          ? response.message
+          : 'Failed to create employee',
+    );
     return false;
   }
 
   Future<bool> updateStaff(int id, Map<String, dynamic> data) async {
+    state = state.copyWith(clearError: true, clearLastUpdated: true);
     final response = await _repository.updateStaff(id, data);
     if (response.success) {
+      state = state.copyWith(lastUpdatedStaff: response.data);
       await fetchStaffList();
       return true;
     }
+    state = state.copyWith(
+      errorMessage: response.message.isNotEmpty
+          ? response.message
+          : 'Failed to update employee',
+    );
     return false;
   }
 

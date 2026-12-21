@@ -5,6 +5,7 @@ class ApiResponse<T> {
   final dynamic errors;
   final int? statusCode;
   final String? code;
+  final bool isRetryable;
 
   ApiResponse({
     required this.success,
@@ -13,6 +14,7 @@ class ApiResponse<T> {
     this.errors,
     this.statusCode,
     this.code,
+    this.isRetryable = false,
   });
 
   factory ApiResponse.fromJson(
@@ -39,6 +41,7 @@ class ApiResponse<T> {
       errors: json['errors'],
       statusCode: statusCode,
       code: code,
+      isRetryable: false,
     );
   }
 
@@ -48,6 +51,7 @@ class ApiResponse<T> {
     int? statusCode,
     String? code,
     T? data,
+    bool isRetryable = false,
   }) {
     return ApiResponse<T>(
       success: false,
@@ -56,6 +60,7 @@ class ApiResponse<T> {
       errors: errors,
       statusCode: statusCode,
       code: code,
+      isRetryable: isRetryable,
     );
   }
 
@@ -69,6 +74,7 @@ class ApiResponse<T> {
       message: message,
       data: data,
       statusCode: statusCode,
+      isRetryable: false,
     );
   }
 }

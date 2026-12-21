@@ -30,8 +30,15 @@ class ApiClient {
     _dio.options.baseUrl = baseUrl.endsWith('/') ? baseUrl : '$baseUrl/';
   }
 
-  Options _buildOptions({String? overrideToken, bool skipAuthRefresh = false}) {
+  Options _buildOptions({
+    Map<String, String>? extraHeaders,
+    String? overrideToken,
+    bool skipAuthRefresh = false,
+  }) {
     final headers = <String, dynamic>{};
+    if (extraHeaders != null && extraHeaders.isNotEmpty) {
+      headers.addAll(extraHeaders);
+    }
     if (overrideToken != null && overrideToken.isNotEmpty) {
       headers['Authorization'] = 'Bearer $overrideToken';
     }
@@ -53,7 +60,10 @@ class ApiClient {
       final response = await _dio.get(
         path,
         queryParameters: queryParameters,
-        options: _buildOptions(overrideToken: overrideToken, skipAuthRefresh: skipAuthRefresh),
+        options: _buildOptions(
+          overrideToken: overrideToken,
+          skipAuthRefresh: skipAuthRefresh,
+        ),
       );
       return _processResponse<T>(response, fromJson);
     } on DioException catch (e) {
@@ -67,6 +77,7 @@ class ApiClient {
     String path, {
     dynamic data,
     Map<String, dynamic>? queryParameters,
+    Map<String, String>? headers,
     T Function(dynamic)? fromJson,
     String? overrideToken,
     bool skipAuthRefresh = false,
@@ -77,7 +88,11 @@ class ApiClient {
         path,
         data: data,
         queryParameters: queryParameters,
-        options: _buildOptions(overrideToken: overrideToken, skipAuthRefresh: skipAuthRefresh),
+        options: _buildOptions(
+          extraHeaders: headers,
+          overrideToken: overrideToken,
+          skipAuthRefresh: skipAuthRefresh,
+        ),
       );
       return _processResponse<T>(response, fromJson);
     } on DioException catch (e) {
@@ -159,31 +174,32 @@ class ApiClient {
     T Function(dynamic)? fromJson,
   ) {
     final dynamic data = response.data;
-    final code = response.statusCode;
+    final statusCode = response.statusCode;
 
     if (data is Map<String, dynamic>) {
       if (data.containsKey('success') || data.containsKey('data')) {
-        return ApiResponse.fromJson(data, fromJson, statusCode: code);
+        return ApiResponse.fromJson(data, fromJson, statusCode: statusCode);
       }
       return ApiResponse.success(
         fromJson != null ? fromJson(data) : data as T,
-        statusCode: code,
+        statusCode: statusCode,
       );
     } else if (data is List) {
       return ApiResponse.success(
         fromJson != null ? fromJson(data) : data as T,
-        statusCode: code,
+        statusCode: statusCode,
       );
     }
-    return ApiResponse.success(data as T, statusCode: code);
+    return ApiResponse.success(data as T, statusCode: statusCode);
   }
 
   ApiResponse<T> _processDioError<T>(DioException e) {
-    final statusCode = e.response?.statusCode;
+    final int? statusCode = e.response?.statusCode;
     String errorMsg = 'Unable to complete the request. Please try again.';
     String? errorCode;
     dynamic errorDetails;
     dynamic rawDataField;
+    bool isRetryable = false;
 
     if (e.response != null && e.response?.data != null) {
       final data = e.response!.data;
@@ -203,18 +219,22 @@ class ApiClient {
       } else if (statusCode == 503) {
         errorMsg = 'Service is temporarily unavailable. Please try again later.';
       }
+      isRetryable = statusCode != null && statusCode >= 500;
     } else {
       switch (e.type) {
         case DioExceptionType.connectionTimeout:
         case DioExceptionType.sendTimeout:
         case DioExceptionType.receiveTimeout:
           errorMsg = 'Connection timed out. Please check your network and server status.';
+          isRetryable = true;
           break;
         case DioExceptionType.connectionError:
           errorMsg = 'Cannot reach the server. Verify the backend is running and accessible.';
+          isRetryable = true;
           break;
         default:
           errorMsg = 'Network error occurred. Please check your internet connection.';
+          isRetryable = statusCode == null || statusCode >= 500;
       }
     }
 
@@ -224,6 +244,7 @@ class ApiClient {
       statusCode: statusCode,
       code: errorCode,
       data: rawDataField is T ? rawDataField : null,
+      isRetryable: isRetryable,
     );
   }
 }

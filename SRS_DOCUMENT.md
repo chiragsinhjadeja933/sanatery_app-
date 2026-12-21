@@ -62,7 +62,7 @@ The system is built specifically for industrial ceramic and sanitary manufacturi
 - Multi-shift scheduling and department categorization.
 - Daily attendance roster management with half-day and overtime tracking.
 - Mid-month salary advances tracking and automatic deductions.
-- Multi-tier monthly salary calculations taking into account dynamic attendance weights, overtime rates, and advance deductions.
+- Multi-tier monthly salary calculations taking into account dynamic attendance weights, editable daily overtime payments, and advance deductions.
 - Real-time analytical KPI dashboards for factory administrative staff and supervisors.
 
 ### 1.3 Definitions, Acronyms, and Abbreviations
@@ -230,7 +230,7 @@ flowchart TD
     subgraph Django Payroll Engine Calculation
         TriggerGen --> LoopStaff[Iterate Active Staff]
         LoopStaff --> CalcDays["Calculate Paid Days: SUM(Present=1.0, HalfDay=0.5)"]
-        CalcDays --> CalcOT["Calculate OT Amount: SUM(OT_hours * Staff.overtime_rate)"]
+        CalcDays --> CalcOT["Calculate OT Amount: SUM(Attendance.overtime_payment_amount)"]
         CalcOT --> CalcAdvances["Fetch Approved Advances for Selected Month"]
         CalcAdvances --> Formula["Base Payable = (BaseSalary / 30.0) * PaidDays<br>Gross = Base Payable + OT Amount<br>Net = Gross - AdvanceDeduction - OtherDeductions"]
         Formula --> SaveDraft[Create/Update Payroll Record as DRAFT]
@@ -397,7 +397,6 @@ erDiagram
         bigint shift_id FK
         varchar salary_type "MONTHLY"
         decimal monthly_salary
-        decimal overtime_rate
         varchar status "ACTIVE | INACTIVE"
         datetime created_at
         datetime updated_at
@@ -409,6 +408,7 @@ erDiagram
         date date
         varchar status "PRESENT | HALF_DAY | ABSENT | LEAVE"
         decimal overtime_hours
+        decimal overtime_payment_amount
         varchar remarks
         datetime created_at
         datetime updated_at
@@ -435,7 +435,6 @@ erDiagram
         decimal paid_days
         decimal attendance_deduction
         decimal overtime_hours
-        decimal overtime_rate
         decimal overtime_amount
         decimal gross_salary
         decimal advance_deduction
@@ -513,8 +512,6 @@ CREATE TABLE staff (
         CHECK (salary_type IN ('MONTHLY')),
     monthly_salary NUMERIC(12, 2) NOT NULL DEFAULT 0.00 
         CHECK (monthly_salary >= 0),
-    overtime_rate NUMERIC(10, 2) NOT NULL DEFAULT 0.00 
-        CHECK (overtime_rate >= 0),
     status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE' 
         CHECK (status IN ('ACTIVE', 'INACTIVE')),
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -582,7 +579,6 @@ CREATE TABLE payroll (
         CHECK (paid_days >= 0 AND paid_days <= 31),
     attendance_deduction NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
     overtime_hours NUMERIC(6, 2) NOT NULL DEFAULT 0.00,
-    overtime_rate NUMERIC(10, 2) NOT NULL DEFAULT 0.00,
     overtime_amount NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
     gross_salary NUMERIC(12, 2) NOT NULL,
     advance_deduction NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
@@ -615,7 +611,7 @@ CREATE INDEX idx_payroll_status ON payroll(status);
    - Deleting staff members who have historical attendance, advances, or payroll is blocked to preserve fiscal auditing.
 3. **Range & Mathematical Sanity (`CHECK` Constraints)**:
    - `overtime_hours` constrained to `[0.00, 12.00]` hours per day.
-   - `monthly_salary`, `overtime_rate`, and `net_salary` strictly non-negative.
+   - `monthly_salary` and `net_salary` strictly non-negative.
    - `amount` in `AdvanceSalary` strictly greater than 0.
 
 ---
@@ -633,7 +629,7 @@ CREATE INDEX idx_payroll_status ON payroll(status);
 - **FR-SHIFT-2**: Each employee is assigned to a primary shift for roster filtering.
 
 ### 6.3 Staff Master Directory & Life Cycle
-- **FR-STF-1**: Staff profiles capture: Employee Code, Full Name, Phone, Joining Date, Department, Designation, Shift, Monthly Salary, and Overtime Rate.
+- **FR-STF-1**: Staff profiles capture: Employee Code, Full Name, Phone, Joining Date, Department, Designation, Shift, Monthly Salary (with effective-dated salary history).
 - **FR-STF-2**: Staff status can be transitioned between `ACTIVE` and `INACTIVE`. Inactive workers are excluded from future daily rosters and automatic payroll runs.
 
 ### 6.4 Daily Roster & Bulk Attendance Operations
@@ -654,7 +650,7 @@ CREATE INDEX idx_payroll_status ON payroll(status);
   $$\text{Daily Wage} = \frac{\text{Base Salary}}{30.0}$$
   $$\text{Paid Days} = \sum \text{Present Days} + 0.5 \times \sum \text{Half Days}$$
   $$\text{Base Payable} = \text{Daily Wage} \times \text{Paid Days}$$
-  $$\text{Overtime Amount} = \sum \text{Overtime Hours} \times \text{Overtime Rate}$$
+  $$\text{Overtime Amount} = \sum \text{Attendance.overtime\_payment\_amount}$$
   $$\text{Gross Salary} = \text{Base Payable} + \text{Overtime Amount}$$
   $$\text{Net Salary} = \max(0.00, \; \text{Gross Salary} - \text{Advance Deduction} - \text{Other Deductions})$$
 - **FR-PAY-3**: Payroll records are initially generated in `DRAFT` status to allow HR adjustments.

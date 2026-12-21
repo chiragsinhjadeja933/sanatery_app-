@@ -8,7 +8,9 @@ from .models import Staff
 from .serializers import (
     StaffListSerializer,
     StaffDetailSerializer,
-    StaffCreateUpdateSerializer
+    StaffCreateUpdateSerializer,
+    SupervisorStaffListSerializer,
+    SupervisorStaffDetailSerializer,
 )
 
 class StaffViewSet(viewsets.ModelViewSet):
@@ -16,19 +18,34 @@ class StaffViewSet(viewsets.ModelViewSet):
     Staff CRUD and Management ViewSet.
     - Search & Filter support (department, shift, status, query)
     - Deactivate / Activate action endpoints
+    - Compensation fields are strictly restricted to Manager and Admin roles.
     """
-    queryset = Staff.objects.select_related('department', 'shift').all().order_by('employee_code')
+    queryset = (
+        Staff.objects.select_related('department', 'shift')
+        .prefetch_related('salary_history__changed_by')
+        .all()
+        .order_by('employee_code')
+    )
+
+    @staticmethod
+    def _can_view_compensation(user) -> bool:
+        return bool(
+            user
+            and user.is_authenticated
+            and (user.role in ['ADMIN', 'MANAGER'] or user.is_superuser)
+        )
 
     def get_serializer_class(self):
         if self.action in ['create', 'update', 'partial_update']:
             return StaffCreateUpdateSerializer
+        can_view_comp = self._can_view_compensation(getattr(self.request, 'user', None))
         if self.action == 'retrieve':
-            return StaffDetailSerializer
-        return StaffListSerializer
+            return StaffDetailSerializer if can_view_comp else SupervisorStaffDetailSerializer
+        return StaffListSerializer if can_view_comp else SupervisorStaffListSerializer
 
     def get_permissions(self):
         if self.action in ['list', 'retrieve']:
-            return [permissions.IsAuthenticated()]
+            return [IsSupervisorOrAbove()]
         if self.action in ['create', 'update', 'partial_update']:
             return [IsManagerOrAdmin()]
         if self.action in ['destroy', 'deactivate', 'activate']:

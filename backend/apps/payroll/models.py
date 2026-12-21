@@ -1,5 +1,4 @@
 from django.db import models
-from django.core.exceptions import ValidationError
 from decimal import Decimal
 from apps.core.models import TimeStampedModel
 from apps.staff.models import Staff
@@ -21,7 +20,7 @@ class Payroll(TimeStampedModel):
     base_salary = models.DecimalField(
         max_digits=12, 
         decimal_places=2,
-        help_text="Snapshot of monthly base salary at generation time."
+        help_text="Snapshot of contractual monthly base salary at generation time."
     )
     payroll_days = models.DecimalField(
         max_digits=4, 
@@ -29,11 +28,41 @@ class Payroll(TimeStampedModel):
         default=Decimal('30.00'),
         help_text="Standard payroll days in month (usually 30.00)."
     )
+    days_present = models.DecimalField(
+        max_digits=5,
+        decimal_places=1,
+        default=Decimal('0.0'),
+        help_text="Snapshot of present days in payroll month."
+    )
+    days_half_day = models.DecimalField(
+        max_digits=5,
+        decimal_places=1,
+        default=Decimal('0.0'),
+        help_text="Snapshot of half days in payroll month."
+    )
+    days_absent = models.DecimalField(
+        max_digits=5,
+        decimal_places=1,
+        default=Decimal('0.0'),
+        help_text="Snapshot of absent days in payroll month."
+    )
+    days_leave = models.DecimalField(
+        max_digits=5,
+        decimal_places=1,
+        default=Decimal('0.0'),
+        help_text="Snapshot of leave days in payroll month."
+    )
     paid_days = models.DecimalField(
         max_digits=4, 
         decimal_places=2, 
         default=Decimal('0.00'),
         help_text="Calculated paid days (Present + 0.5 * HalfDay)."
+    )
+    base_payable = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=Decimal('0.00'),
+        help_text="Attendance-adjusted earned base salary."
     )
     attendance_deduction = models.DecimalField(
         max_digits=12, 
@@ -45,24 +74,24 @@ class Payroll(TimeStampedModel):
         max_digits=6, 
         decimal_places=2, 
         default=Decimal('0.00'),
-        help_text="Total overtime hours worked in month."
-    )
-    overtime_rate = models.DecimalField(
-        max_digits=10, 
-        decimal_places=2, 
-        default=Decimal('0.00'),
-        help_text="Snapshot of overtime hourly rate."
+        help_text="Total overtime hours worked in month (reporting only)."
     )
     overtime_amount = models.DecimalField(
         max_digits=12, 
         decimal_places=2, 
         default=Decimal('0.00'),
-        help_text="Total overtime pay (hours * rate)."
+        help_text="Total overtime pay (sum of daily editable overtime payments)."
+    )
+    other_bonuses = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=Decimal('0.00'),
+        help_text="Approved bonuses and incentives."
     )
     gross_salary = models.DecimalField(
         max_digits=12, 
         decimal_places=2,
-        help_text="Gross salary = Base Salary + Overtime Amount."
+        help_text="Gross earned pay = Base Payable + Overtime Amount + Other Bonuses."
     )
     advance_deduction = models.DecimalField(
         max_digits=12, 
@@ -78,7 +107,7 @@ class Payroll(TimeStampedModel):
     net_salary = models.DecimalField(
         max_digits=12, 
         decimal_places=2,
-        help_text="Final payable salary = Base Payable + OT - Advances."
+        help_text="Final payable salary = max(0.00, Gross Salary - Advance Deduction - Other Deductions)."
     )
     status = models.CharField(
         max_length=20, 
@@ -99,6 +128,22 @@ class Payroll(TimeStampedModel):
             models.CheckConstraint(
                 condition=models.Q(base_salary__gte=0),
                 name='payroll_base_salary_non_negative'
+            ),
+            models.CheckConstraint(
+                condition=models.Q(base_payable__gte=0),
+                name='payroll_base_payable_non_negative'
+            ),
+            models.CheckConstraint(
+                condition=models.Q(other_bonuses__gte=0),
+                name='payroll_other_bonuses_non_negative'
+            ),
+            models.CheckConstraint(
+                condition=models.Q(advance_deduction__gte=0),
+                name='payroll_advance_deduction_non_negative'
+            ),
+            models.CheckConstraint(
+                condition=models.Q(other_deductions__gte=0),
+                name='payroll_other_deductions_non_negative'
             ),
             models.CheckConstraint(
                 condition=models.Q(net_salary__gte=0),
@@ -127,7 +172,9 @@ class Payroll(TimeStampedModel):
         return self.status == self.Status.FINALIZED
 
     @property
-    def base_payable(self):
-        """Amount payable before overtime and advances."""
-        daily_rate = (self.base_salary / self.payroll_days).quantize(Decimal('0.01'))
-        return (self.paid_days * daily_rate).quantize(Decimal('0.01'))
+    def calculated_earned_salary(self):
+        return self.base_payable
+
+    @property
+    def total_working_days(self):
+        return int(self.payroll_days)

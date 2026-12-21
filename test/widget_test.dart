@@ -62,7 +62,6 @@ void main() {
         'department_name': 'Production',
         'designation': 'Senior Operator',
         'monthly_salary': '32000.00',
-        'overtime_rate': '150.00',
         'daily_salary': '1066.67',
         'status': 'ACTIVE',
       });
@@ -76,7 +75,6 @@ void main() {
         'department_id': 1,
         'department_name': 'Production',
         'shift_name': 'Morning Shift',
-        'overtime_rate': '150.00',
         'is_marked': true,
         'status': 'PRESENT',
         'overtime_hours': '2.00',
@@ -94,7 +92,6 @@ void main() {
         'date': '2026-09-08',
         'status': 'PRESENT',
         'overtime_hours': '1.50',
-        'overtime_rate': '150.00',
         'overtime_amount': '225.00',
         'paid_day_weight': '1.0',
         'remarks': 'Machine maintenance OT',
@@ -119,11 +116,13 @@ void main() {
         'days_half_day': '1.0',
         'days_absent': '1.0',
         'days_leave': '2.0',
+        'paid_days': '26.50',
         'overtime_hours': '10.0',
-        'overtime_rate': '150.00',
         'overtime_amount': '1500.00',
         'base_salary': '32000.00',
+        'base_payable': '28266.67',
         'calculated_earned_salary': '28266.67',
+        'attendance_deduction': '3733.33',
         'advance_deduction': '2000.00',
         'other_deductions': '0.00',
         'other_bonuses': '0.00',
@@ -138,11 +137,7 @@ void main() {
   });
 
   testWidgets('SanitaryApp smoke test', (WidgetTester tester) async {
-    await tester.pumpWidget(
-      const ProviderScope(
-        child: SanitaryApp(),
-      ),
-    );
+    await tester.pumpWidget(const ProviderScope(child: SanitaryApp()));
 
     // Initial pump shows CircularProgressIndicator while checking auth or renders login
     expect(find.byType(SanitaryApp), findsOneWidget);

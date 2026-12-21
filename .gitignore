@@ -48,9 +48,19 @@ app.*.map.json
 __pycache__/
 *.py[cod]
 *$py.class
-*.sqlite3-journal
+*.sqlite3
+*.sqlite3-*
+backend/db.sqlite3
 .env
+.env.*
 backend/.env
+backend/.env.*
+!.env.example
+!backend/.env.example
+*.pem
+*.key
+*.secret
+*secret*.json
 staticfiles/
 
 # Firebase Admin / Secrets (never commit credentials)

@@ -27,17 +27,26 @@ class PayrollRepository {
     );
 
     if (response.success && response.data != null) {
-      List<dynamic> listData = [];
-      if (response.data is List) {
-        listData = response.data as List;
-      } else if (response.data is Map<String, dynamic> && response.data['results'] != null) {
-        listData = response.data['results'] as List;
-      }
+      try {
+        List<dynamic> listData = [];
+        if (response.data is List) {
+          listData = response.data as List;
+        } else if (response.data is Map<String, dynamic> &&
+            response.data['results'] != null) {
+          listData = response.data['results'] as List;
+        }
 
-      final payrolls = listData
-          .map((item) => PayrollModel.fromJson(item as Map<String, dynamic>))
-          .toList();
-      return ApiResponse.success(payrolls);
+        final payrolls = listData
+            .map((item) => PayrollModel.fromJson(item as Map<String, dynamic>))
+            .toList();
+        return ApiResponse.success(payrolls);
+      } on FormatException catch (e) {
+        return ApiResponse.error(
+          'Invalid payroll payload from server: ${e.message}',
+        );
+      } on TypeError catch (e) {
+        return ApiResponse.error('Malformed payroll data from server: $e');
+      }
     }
 
     return ApiResponse.error(response.message, errors: response.errors);
@@ -53,7 +62,17 @@ class PayrollRepository {
     );
 
     if (response.success && response.data != null) {
-      return ApiResponse.success(PayrollSummaryModel.fromJson(response.data!));
+      try {
+        return ApiResponse.success(
+          PayrollSummaryModel.fromJson(response.data!),
+        );
+      } on FormatException catch (e) {
+        return ApiResponse.error(
+          'Invalid payroll summary payload: ${e.message}',
+        );
+      } on TypeError catch (e) {
+        return ApiResponse.error('Malformed payroll summary data: $e');
+      }
     }
 
     return ApiResponse.error(response.message, errors: response.errors);

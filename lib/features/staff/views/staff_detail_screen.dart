@@ -78,12 +78,17 @@ class _StaffDetailScreenState extends ConsumerState<StaffDetailScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel', style: TextStyle(color: AppColors.textSecondary)),
+            child: const Text(
+              'Cancel',
+              style: TextStyle(color: AppColors.textSecondary),
+            ),
           ),
           ElevatedButton(
             onPressed: () => Navigator.pop(ctx, true),
             style: ElevatedButton.styleFrom(
-              backgroundColor: isDeactivating ? AppColors.danger : AppColors.success,
+              backgroundColor: isDeactivating
+                  ? AppColors.danger
+                  : AppColors.success,
             ),
             child: Text(isDeactivating ? 'Deactivate' : 'Activate'),
           ),
@@ -92,7 +97,9 @@ class _StaffDetailScreenState extends ConsumerState<StaffDetailScreen> {
     );
 
     if (confirmed == true) {
-      final ok = await ref.read(staffProvider.notifier).toggleStaffStatus(_staff!);
+      final ok = await ref
+          .read(staffProvider.notifier)
+          .toggleStaffStatus(_staff!);
       if (ok) {
         await _loadStaff();
         if (mounted) {
@@ -130,11 +137,7 @@ class _StaffDetailScreenState extends ConsumerState<StaffDetailScreen> {
             children: [
               Text(_error ?? 'Staff not found'),
               const SizedBox(height: 12),
-              CustomButton(
-                text: 'Retry',
-                onPressed: _loadStaff,
-                width: 120,
-              ),
+              CustomButton(text: 'Retry', onPressed: _loadStaff, width: 120),
             ],
           ),
         ),
@@ -184,7 +187,9 @@ class _StaffDetailScreenState extends ConsumerState<StaffDetailScreen> {
                     radius: 36,
                     backgroundColor: AppColors.primary,
                     child: Text(
-                      staff.fullName.isNotEmpty ? staff.fullName[0].toUpperCase() : 'E',
+                      staff.fullName.isNotEmpty
+                          ? staff.fullName[0].toUpperCase()
+                          : 'E',
                       style: const TextStyle(
                         fontSize: 28,
                         fontWeight: FontWeight.w700,
@@ -217,70 +222,142 @@ class _StaffDetailScreenState extends ConsumerState<StaffDetailScreen> {
             ),
             const SizedBox(height: 16),
 
-            // Compensation & Wage Cards (Admin & Manager View)
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: AppColors.cardBorder),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Row(
-                    children: [
-                      Icon(Icons.payments_outlined, color: AppColors.accent, size: 20),
-                      SizedBox(width: 8),
+            // Compensation & Wage Cards (Admin & Manager View only)
+            if (isManagerOrAdmin) ...[
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: AppColors.cardBorder),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Row(
+                      children: [
+                        Icon(
+                          Icons.payments_outlined,
+                          color: AppColors.accent,
+                          size: 20,
+                        ),
+                        SizedBox(width: 8),
+                        Text(
+                          'Compensation Structure',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _buildInfoBlock(
+                            label: 'Monthly Salary',
+                            value: Formatters.formatCurrency(
+                              staff.monthlySalary,
+                            ),
+                            highlight: true,
+                          ),
+                        ),
+                        Expanded(
+                          child: _buildInfoBlock(
+                            label: 'Daily Rate (30-day)',
+                            value: Formatters.formatCurrency(staff.dailySalary),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _buildInfoBlock(
+                            label: 'Hourly Rate',
+                            value: Formatters.formatCurrency(
+                              staff.hourlySalary,
+                              showDecimals: true,
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          child: _buildInfoBlock(
+                            label: 'Salary Model',
+                            value: staff.salaryType,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (staff.activeSalaryEffectiveFrom != null &&
+                        staff.activeSalaryEffectiveFrom!.isNotEmpty) ...[
+                      const SizedBox(height: 12),
                       Text(
-                        'Compensation Structure',
+                        'Effective from ${staff.activeSalaryEffectiveFrom}',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppColors.textSecondary,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                    if (staff.salaryHistory.isNotEmpty) ...[
+                      const SizedBox(height: 14),
+                      const Divider(height: 1, color: AppColors.cardBorder),
+                      const SizedBox(height: 10),
+                      const Text(
+                        'Salary History',
                         style: TextStyle(
-                          fontSize: 15,
+                          fontSize: 13,
                           fontWeight: FontWeight.w700,
                           color: AppColors.textPrimary,
                         ),
                       ),
+                      const SizedBox(height: 6),
+                      ...staff.salaryHistory
+                          .take(5)
+                          .map(
+                            (entry) => Padding(
+                              padding: const EdgeInsets.only(bottom: 4),
+                              child: Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      'Effective ${entry.effectiveFrom}'
+                                      '${entry.reason.isNotEmpty ? " • ${entry.reason}" : ""}',
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        color: AppColors.textSecondary,
+                                      ),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    Formatters.formatCurrency(
+                                      entry.monthlySalary,
+                                    ),
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: AppColors.textPrimary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
                     ],
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _buildInfoBlock(
-                          label: 'Monthly Salary',
-                          value: Formatters.formatCurrency(staff.monthlySalary),
-                          highlight: true,
-                        ),
-                      ),
-                      Expanded(
-                        child: _buildInfoBlock(
-                          label: 'Daily Rate (est.)',
-                          value: Formatters.formatCurrency(staff.dailySalary),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _buildInfoBlock(
-                          label: 'Overtime Rate / hr',
-                          value: Formatters.formatCurrency(staff.overtimeRate),
-                        ),
-                      ),
-                      Expanded(
-                        child: _buildInfoBlock(
-                          label: 'Salary Model',
-                          value: staff.salaryType,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(height: 16),
+              const SizedBox(height: 16),
+            ],
 
             // Operational & Factory Floor Details
             Container(
@@ -295,7 +372,11 @@ class _StaffDetailScreenState extends ConsumerState<StaffDetailScreen> {
                 children: [
                   const Row(
                     children: [
-                      Icon(Icons.badge_outlined, color: AppColors.primary, size: 20),
+                      Icon(
+                        Icons.badge_outlined,
+                        color: AppColors.primary,
+                        size: 20,
+                      ),
                       SizedBox(width: 8),
                       Text(
                         'Factory Deployment',
@@ -312,13 +393,22 @@ class _StaffDetailScreenState extends ConsumerState<StaffDetailScreen> {
                   const Divider(height: 16),
                   _buildDetailRow('Department', staff.departmentName),
                   const Divider(height: 16),
-                  _buildDetailRow('Assigned Shift', staff.shiftName ?? 'Not Assigned'),
+                  _buildDetailRow(
+                    'Assigned Shift',
+                    staff.shiftName ?? 'Not Assigned',
+                  ),
                   if (staff.shiftDetail != null) ...[
                     const Divider(height: 16),
-                    _buildDetailRow('Shift Timings', staff.shiftDetail!.formattedSchedule),
+                    _buildDetailRow(
+                      'Shift Timings',
+                      staff.shiftDetail!.formattedSchedule,
+                    ),
                   ],
                   const Divider(height: 16),
-                  _buildDetailRow('Joining Date', Formatters.formatDate(staff.joiningDate)),
+                  _buildDetailRow(
+                    'Joining Date',
+                    Formatters.formatDate(staff.joiningDate),
+                  ),
                   const Divider(height: 16),
                   _buildDetailRow('Contact Phone', staff.phone),
                 ],
@@ -370,9 +460,15 @@ class _StaffDetailScreenState extends ConsumerState<StaffDetailScreen> {
             // Status toggle action (Admin only)
             if (isAdmin) ...[
               CustomButton(
-                text: staff.isActive ? 'Deactivate Employee' : 'Activate Employee',
-                icon: staff.isActive ? Icons.block_rounded : Icons.check_circle_outline,
-                backgroundColor: staff.isActive ? AppColors.danger : AppColors.success,
+                text: staff.isActive
+                    ? 'Deactivate Employee'
+                    : 'Activate Employee',
+                icon: staff.isActive
+                    ? Icons.block_rounded
+                    : Icons.check_circle_outline,
+                backgroundColor: staff.isActive
+                    ? AppColors.danger
+                    : AppColors.success,
                 onPressed: _toggleStatus,
               ),
               const SizedBox(height: 16),
@@ -427,10 +523,7 @@ class _StaffDetailScreenState extends ConsumerState<StaffDetailScreen> {
       children: [
         Text(
           label,
-          style: const TextStyle(
-            fontSize: 13,
-            color: AppColors.textSecondary,
-          ),
+          style: const TextStyle(fontSize: 13, color: AppColors.textSecondary),
         ),
         Text(
           value,

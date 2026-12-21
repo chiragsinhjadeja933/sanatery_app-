@@ -1,7 +1,9 @@
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import viewsets, permissions, status
 from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.response import Response
-from django.db.models import Sum, Count, Q
+from django.db.models import Sum
 from django.utils import timezone
 from apps.core.permissions import IsAdminRole, IsManagerOrAdmin
 from .models import Payroll
@@ -95,7 +97,10 @@ class PayrollViewSet(viewsets.ReadOnlyModelViewSet):
                 "data": PayrollDetailSerializer(payroll).data
             }, status=status.HTTP_400_BAD_REQUEST)
 
-        finalized_payroll = PayrollCalculator.finalize_payroll_record(payroll)
+        try:
+            finalized_payroll = PayrollCalculator.finalize_payroll_record(payroll)
+        except DjangoValidationError as exc:
+            raise DRFValidationError({"detail": exc.messages[0] if exc.messages else str(exc)})
         return Response({
             "success": True,
             "message": f"Payroll for {payroll.staff.full_name} for {payroll.month:02d}/{payroll.year} finalized successfully.",
@@ -105,7 +110,7 @@ class PayrollViewSet(viewsets.ReadOnlyModelViewSet):
     @action(detail=False, methods=['post'], permission_classes=[IsAdminRole])
     def finalize_all(self, request):
         """
-        Bulk finalizes all DRAFT payrolls for a given month and year.
+        Bulk finalizes all DRAFT payrolls for a given month and year atomically.
         """
         serializer = PayrollGenerateRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -114,14 +119,14 @@ class PayrollViewSet(viewsets.ReadOnlyModelViewSet):
         year = serializer.validated_data['year']
         dept_id = serializer.validated_data.get('department_id')
 
-        qs = Payroll.objects.filter(month=month, year=year, status=Payroll.Status.DRAFT)
-        if dept_id:
-            qs = qs.filter(staff__department_id=dept_id)
-
-        count = 0
-        for payroll in qs:
-            PayrollCalculator.finalize_payroll_record(payroll)
-            count += 1
+        try:
+            count = PayrollCalculator.finalize_monthly_payroll(
+                month=month,
+                year=year,
+                department_id=dept_id,
+            )
+        except DjangoValidationError as exc:
+            raise DRFValidationError({"detail": exc.messages[0] if exc.messages else str(exc)})
 
         return Response({
             "success": True,

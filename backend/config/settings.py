@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -8,17 +9,19 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # Load environment variables from .env file
 load_dotenv(BASE_DIR / '.env')
 
+# SECURITY WARNING: don't run with debug turned on in production!
+DEBUG = os.getenv('DJANGO_DEBUG', 'True').lower() in ('true', '1', 't')
+
 # SECURITY WARNING: keep the secret key used in production secret!
-DEBUG = os.getenv('DJANGO_DEBUG', 'False').lower() in ('true', '1', 't')
-SECRET_KEY = os.getenv(
-    'DJANGO_SECRET_KEY',
-    'django-insecure-local-dev-only-change-in-production' if DEBUG else '',
-)
-if not SECRET_KEY:
-    raise RuntimeError('DJANGO_SECRET_KEY environment variable must be set when DEBUG is False.')
+_DEV_ONLY_FALLBACK_KEY = 'django-insecure-dev-only-factory-mgmt-sys-key-2026-change-me'
+SECRET_KEY = os.getenv('DJANGO_SECRET_KEY', _DEV_ONLY_FALLBACK_KEY if DEBUG else '')
+if not DEBUG and (not SECRET_KEY or SECRET_KEY.startswith('django-insecure-') or len(SECRET_KEY) < 32):
+    raise ImproperlyConfigured(
+        'DJANGO_SECRET_KEY must be set to a strong (>= 32 char) secret when DJANGO_DEBUG is False.'
+    )
 
 # Allowed hosts configuration
-_default_hosts = 'localhost,127.0.0.1,10.0.2.2' if DEBUG else ''
+_default_hosts = '*' if DEBUG else '127.0.0.1,localhost'
 ALLOWED_HOSTS = [h.strip() for h in os.getenv('DJANGO_ALLOWED_HOSTS', _default_hosts).split(',') if h.strip()]
 
 # Application definition
@@ -197,6 +200,7 @@ CORS_ALLOW_HEADERS = [
     'user-agent',
     'x-csrftoken',
     'x-requested-with',
+    'idempotency-key',
 ]
 
 # Production HTTPS & Security Headers

@@ -1,16 +1,17 @@
 from django.contrib.auth.models import AbstractUser
 from django.db import models
 
+
 class User(AbstractUser):
     class Role(models.TextChoices):
         ADMIN = 'ADMIN', 'Admin'
         MANAGER = 'MANAGER', 'Manager'
-        SUPERVISOR = 'SUPERVISOR', 'Supervisor'
+        USER = 'USER', 'User'
 
     role = models.CharField(
         max_length=20,
         choices=Role.choices,
-        default=Role.SUPERVISOR,
+        default=Role.USER,
         help_text="Designates the system role and permission level."
     )
     phone = models.CharField(max_length=20, blank=True, default='')
@@ -30,5 +31,5 @@ class User(AbstractUser):
         return self.role == self.Role.MANAGER
 
     @property
-    def is_supervisor(self):
-        return self.role == self.Role.SUPERVISOR
+    def is_user_role(self):
+        return self.role == self.Role.USER

@@ -19,7 +19,7 @@ class UsersScreen extends ConsumerWidget {
     final lastNameController = TextEditingController();
     final phoneController = TextEditingController();
     final emailController = TextEditingController();
-    String selectedRole = 'SUPERVISOR';
+    String selectedRole = 'USER';
     final formKey = GlobalKey<FormState>();
 
     showDialog(
@@ -27,7 +27,9 @@ class UsersScreen extends ConsumerWidget {
       builder: (ctx) => StatefulBuilder(
         builder: (context, setState) => AlertDialog(
           backgroundColor: Colors.white,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
           title: Text(
             'Create User Account',
             style: GoogleFonts.outfit(fontWeight: FontWeight.w700),
@@ -43,7 +45,7 @@ class UsersScreen extends ConsumerWidget {
                     CustomTextField(
                       label: 'Username',
                       controller: usernameController,
-                      hint: 'e.g. suresh_sup',
+                      hint: 'e.g. rahul_user',
                       validator: (v) => Validators.requiredField(v, 'Username'),
                     ),
                     const SizedBox(height: 14),
@@ -61,7 +63,8 @@ class UsersScreen extends ConsumerWidget {
                             label: 'First Name',
                             controller: firstNameController,
                             hint: 'Suresh',
-                            validator: (v) => Validators.requiredField(v, 'First Name'),
+                            validator: (v) =>
+                                Validators.requiredField(v, 'First Name'),
                           ),
                         ),
                         const SizedBox(width: 10),
@@ -85,18 +88,35 @@ class UsersScreen extends ConsumerWidget {
                     const SizedBox(height: 14),
                     const Text(
                       'Assigned Role & Permissions',
-                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                     const SizedBox(height: 6),
                     DropdownButtonFormField<String>(
                       initialValue: selectedRole,
                       decoration: const InputDecoration(
-                        contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                        contentPadding: EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 12,
+                        ),
                       ),
                       items: const [
-                        DropdownMenuItem(value: 'SUPERVISOR', child: Text('Floor Supervisor (Mark Attendance)')),
-                        DropdownMenuItem(value: 'MANAGER', child: Text('Factory Manager (Manage Staff & Advances)')),
-                        DropdownMenuItem(value: 'ADMIN', child: Text('Administrator (Full Access & Payroll)')),
+                        DropdownMenuItem(
+                          value: 'USER',
+                          child: Text('User (Self-Service Only)'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'MANAGER',
+                          child: Text(
+                            'Factory Manager (Manage Staff & Advances)',
+                          ),
+                        ),
+                        DropdownMenuItem(
+                          value: 'ADMIN',
+                          child: Text('Administrator (Full Access & Payroll)'),
+                        ),
                       ],
                       onChanged: (val) {
                         if (val != null) setState(() => selectedRole = val);
@@ -110,12 +130,17 @@ class UsersScreen extends ConsumerWidget {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel', style: TextStyle(color: AppColors.textSecondary)),
+              child: const Text(
+                'Cancel',
+                style: TextStyle(color: AppColors.textSecondary),
+              ),
             ),
             ElevatedButton(
               onPressed: () async {
                 if (formKey.currentState?.validate() ?? false) {
-                  final ok = await ref.read(userProvider.notifier).createUser(
+                  final ok = await ref
+                      .read(userProvider.notifier)
+                      .createUser(
                         username: usernameController.text.trim(),
                         password: passwordController.text.trim(),
                         role: selectedRole,
@@ -127,12 +152,16 @@ class UsersScreen extends ConsumerWidget {
                   if (ok && context.mounted) {
                     Navigator.pop(ctx);
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('User account created successfully')),
+                      const SnackBar(
+                        content: Text('User account created successfully'),
+                      ),
                     );
                   }
                 }
               },
-              style: ElevatedButton.styleFrom(backgroundColor: AppColors.primary),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.primary,
+              ),
               child: const Text('Create User'),
             ),
           ],
@@ -206,7 +235,9 @@ class UsersScreen extends ConsumerWidget {
                         radius: 22,
                         backgroundColor: AppColors.primary.withAlpha(20),
                         child: Text(
-                          user.fullName.isNotEmpty ? user.fullName[0].toUpperCase() : 'U',
+                          user.fullName.isNotEmpty
+                              ? user.fullName[0].toUpperCase()
+                              : 'U',
                           style: const TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.w700,
@@ -241,7 +272,10 @@ class UsersScreen extends ConsumerWidget {
                             const SizedBox(height: 4),
                             Text(
                               '@${user.username} • Phone: ${user.phone}',
-                              style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: AppColors.textSecondary,
+                              ),
                             ),
                           ],
                         ),

@@ -1,7 +1,7 @@
 enum UserRole {
   admin,
   manager,
-  supervisor;
+  user;
 
   static UserRole fromString(String? roleStr) {
     switch (roleStr?.toUpperCase()) {
@@ -9,10 +9,10 @@ enum UserRole {
         return UserRole.admin;
       case 'MANAGER':
         return UserRole.manager;
-      case 'SUPERVISOR':
-        return UserRole.supervisor;
+      case 'USER':
+        return UserRole.user;
       default:
-        return UserRole.supervisor;
+        return UserRole.user;
     }
   }
 
@@ -22,8 +22,8 @@ enum UserRole {
         return 'Admin';
       case UserRole.manager:
         return 'Manager';
-      case UserRole.supervisor:
-        return 'Supervisor';
+      case UserRole.user:
+        return 'User';
     }
   }
 
@@ -33,8 +33,8 @@ enum UserRole {
         return 'ADMIN';
       case UserRole.manager:
         return 'MANAGER';
-      case UserRole.supervisor:
-        return 'SUPERVISOR';
+      case UserRole.user:
+        return 'USER';
     }
   }
 }
@@ -47,6 +47,7 @@ class UserModel {
   final String lastName;
   final UserRole role;
   final String phone;
+  final int? staffId;
 
   UserModel({
     required this.id,
@@ -56,6 +57,7 @@ class UserModel {
     required this.lastName,
     required this.role,
     required this.phone,
+    this.staffId,
   });
 
   String get fullName {
@@ -64,7 +66,10 @@ class UserModel {
   }
 
   bool get isAdmin => role == UserRole.admin;
-  bool get isManagerOrAdmin => role == UserRole.admin || role == UserRole.manager;
+  bool get isManager => role == UserRole.manager;
+  bool get isManagerOrAdmin =>
+      role == UserRole.admin || role == UserRole.manager;
+  bool get isUserRole => role == UserRole.user;
 
   factory UserModel.fromJson(Map<String, dynamic> json) {
     return UserModel(
@@ -75,6 +80,7 @@ class UserModel {
       lastName: json['last_name'] as String? ?? '',
       role: UserRole.fromString(json['role'] as String?),
       phone: json['phone'] as String? ?? '',
+      staffId: json['staff_id'] as int?,
     );
   }
 
@@ -87,6 +93,7 @@ class UserModel {
       'last_name': lastName,
       'role': role.apiValue,
       'phone': phone,
+      if (staffId != null) 'staff_id': staffId,
     };
   }
 }

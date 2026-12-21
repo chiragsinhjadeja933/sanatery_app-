@@ -309,7 +309,7 @@ void main() {
     );
 
     testWidgets(
-      'Supervisor cannot see compensation card or editable salary field in detail/form',
+      'USER role cannot see compensation card or editable salary field in detail/form',
       (tester) async {
         final staff = _sampleStaff();
         final repo = _FakeStaffRepository(staff);
@@ -317,7 +317,7 @@ void main() {
         await tester.pumpWidget(
           _wrapWithProviders(
             child: const StaffDetailScreen(staffId: 1),
-            user: _user(UserRole.supervisor),
+            user: _user(UserRole.user),
             staffRepo: repo,
           ),
         );
@@ -329,7 +329,7 @@ void main() {
         await tester.pumpWidget(
           _wrapWithProviders(
             child: StaffFormScreen(staff: staff),
-            user: _user(UserRole.supervisor),
+            user: _user(UserRole.user),
             staffRepo: repo,
           ),
         );

@@ -9,39 +9,39 @@ from django.utils import timezone
 from datetime import datetime
 from decimal import Decimal
 
-from apps.core.permissions import IsSupervisorOrAbove
+from apps.core.permissions import (
+    IsManagerOrAdmin,
+    IsUserRoleOrAbove,
+    get_linked_staff,
+    is_manager_or_admin,
+)
 from apps.payroll.models import Payroll
 from apps.staff.models import Staff
 from .models import Attendance, AttendanceSyncOperation
 from .services import AttendanceService
 from .serializers import (
     AttendanceSerializer,
-    SupervisorAttendanceSerializer,
     AttendanceCreateUpdateSerializer,
     BulkAttendanceSubmissionSerializer
 )
 
+
 class AttendanceViewSet(viewsets.ModelViewSet):
     """
-    Attendance CRUD ViewSet.
-    - Full search and filtering by date, month, year, staff, department, status.
-    - Bulk marking for mobile roster view.
-    - Daily summary KPI calculations.
+    Attendance CRUD and Self-Service ViewSet.
+    - Admin & Manager: Full attendance management, daily roster, bulk marking, summary.
+    - USER role: Strictly read-only access to own attendance records via list/retrieve or `/api/attendance/me/`.
     """
     queryset = Attendance.objects.select_related('staff', 'staff__department').all().order_by('-date', 'staff__employee_code')
-    permission_classes = [IsSupervisorOrAbove]
 
-    @staticmethod
-    def _can_view_compensation(user) -> bool:
-        return bool(
-            user
-            and user.is_authenticated
-            and (user.role in ['ADMIN', 'MANAGER'] or user.is_superuser)
-        )
+    def get_permissions(self):
+        if self.action in ['list', 'retrieve', 'me']:
+            return [IsUserRoleOrAbove()]
+        return [IsManagerOrAdmin()]
 
     def get_serializer_context(self):
         ctx = super().get_serializer_context()
-        if self.action in ['list', 'retrieve']:
+        if self.action in ['list', 'retrieve', 'me']:
             finalized_keys = set(
                 Payroll.objects.filter(status=Payroll.Status.FINALIZED)
                 .values_list('staff_id', 'month', 'year')
@@ -52,43 +52,71 @@ class AttendanceViewSet(viewsets.ModelViewSet):
     def get_serializer_class(self):
         if self.action in ['create', 'update', 'partial_update']:
             return AttendanceCreateUpdateSerializer
-        if self._can_view_compensation(getattr(self.request, 'user', None)):
-            return AttendanceSerializer
-        return SupervisorAttendanceSerializer
+        return AttendanceSerializer
 
-    def get_queryset(self):
-        qs = super().get_queryset()
-        
-        # Date filter (exact YYYY-MM-DD)
+    def _apply_filters(self, qs, include_org_filters: bool, allow_staff_filter: bool = True):
         date_param = self.request.query_params.get('date')
         if date_param:
             qs = qs.filter(date=date_param)
 
-        # Month and Year filter
         month_param = self.request.query_params.get('month')
         if month_param:
             qs = qs.filter(date__month=month_param)
-            
+
         year_param = self.request.query_params.get('year')
         if year_param:
             qs = qs.filter(date__year=year_param)
 
-        # Staff filter
-        staff_id = self.request.query_params.get('staff')
-        if staff_id:
-            qs = qs.filter(staff_id=staff_id)
+        if allow_staff_filter:
+            staff_id = self.request.query_params.get('staff')
+            if staff_id:
+                qs = qs.filter(staff_id=staff_id)
 
-        # Department filter
-        dept_id = self.request.query_params.get('department')
-        if dept_id:
-            qs = qs.filter(staff__department_id=dept_id)
+        if include_org_filters:
+            dept_id = self.request.query_params.get('department')
+            if dept_id:
+                qs = qs.filter(staff__department_id=dept_id)
 
-        # Status filter
         status_param = self.request.query_params.get('status')
         if status_param:
             qs = qs.filter(status=status_param.upper())
 
         return qs
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        user = getattr(self.request, 'user', None)
+        can_manage = is_manager_or_admin(user)
+        if not can_manage:
+            if user and user.is_authenticated:
+                qs = qs.filter(staff__user_id=user.id)
+            else:
+                return qs.none()
+        return self._apply_filters(qs, include_org_filters=can_manage, allow_staff_filter=True)
+
+    @action(detail=False, methods=['get'], permission_classes=[IsUserRoleOrAbove])
+    def me(self, request):
+        """
+        Returns strictly the authenticated user's own attendance history.
+        """
+        staff = get_linked_staff(request.user)
+        qs = self._apply_filters(
+            Attendance.objects.select_related('staff', 'staff__department')
+            .filter(staff=staff)
+            .order_by('-date'),
+            include_org_filters=False,
+            allow_staff_filter=False,
+        )
+        page = self.paginate_queryset(qs)
+        if page is not None:
+            serializer = AttendanceSerializer(
+                page, many=True, context=self.get_serializer_context()
+            )
+            return self.get_paginated_response(serializer.data)
+        serializer = AttendanceSerializer(
+            qs, many=True, context=self.get_serializer_context()
+        )
+        return Response(serializer.data)
 
     @action(detail=False, methods=['get'])
     def summary(self, request):
@@ -158,7 +186,6 @@ class AttendanceViewSet(viewsets.ModelViewSet):
             ).values_list('staff_id', flat=True)
         )
 
-        can_view_comp = self._can_view_compensation(request.user)
         roster_data = []
         for member in staff_qs:
             att = attendances.get(member.id)
@@ -174,10 +201,9 @@ class AttendanceViewSet(viewsets.ModelViewSet):
                 "attendance_id": att.id if att else None,
                 "status": att.status if att else None,
                 "overtime_hours": str(att.overtime_hours) if att else "0.00",
+                "overtime_payment_amount": str(att.overtime_payment_amount) if att else "0.00",
                 "remarks": att.remarks if att else "",
             }
-            if can_view_comp:
-                item["overtime_payment_amount"] = str(att.overtime_payment_amount) if att else "0.00"
             roster_data.append(item)
 
         return Response({
@@ -202,10 +228,7 @@ class AttendanceViewSet(viewsets.ModelViewSet):
     def create(self, request, *args, **kwargs):
         operation_id, payload_version = self._extract_idempotency(request)
         if not operation_id:
-            response = super().create(request, *args, **kwargs)
-            if not self._can_view_compensation(request.user) and isinstance(response.data, dict):
-                response.data.pop('overtime_payment_amount', None)
-            return response
+            return super().create(request, *args, **kwargs)
 
         canonical_payload = {
             k: v for k, v in request.data.items() if k not in ('operation_id', 'payload_version')
@@ -229,8 +252,6 @@ class AttendanceViewSet(viewsets.ModelViewSet):
                 )
             if replay is not None:
                 replay_body = dict(replay.response_body)
-                if not self._can_view_compensation(request.user):
-                    replay_body.pop('overtime_payment_amount', None)
                 return Response(
                     {
                         "success": True,
@@ -242,8 +263,6 @@ class AttendanceViewSet(viewsets.ModelViewSet):
                 )
 
             response = super().create(request, *args, **kwargs)
-            if not self._can_view_compensation(request.user) and isinstance(response.data, dict):
-                response.data.pop('overtime_payment_amount', None)
             business_key = f"{response.data.get('staff')}:{response.data.get('date')}"
             AttendanceService.record_idempotent_operation(
                 operation_id=operation_id,
@@ -257,10 +276,7 @@ class AttendanceViewSet(viewsets.ModelViewSet):
             return response
 
     def update(self, request, *args, **kwargs):
-        response = super().update(request, *args, **kwargs)
-        if not self._can_view_compensation(request.user) and isinstance(response.data, dict):
-            response.data.pop('overtime_payment_amount', None)
-        return response
+        return super().update(request, *args, **kwargs)
 
     def perform_destroy(self, instance):
         try:

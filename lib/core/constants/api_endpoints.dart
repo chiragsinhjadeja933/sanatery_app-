@@ -15,22 +15,26 @@ class ApiEndpoints {
 
   // Staff
   static const String staff = 'staff/';
+  static const String myStaff = 'staff/me/';
   static String staffDetail(int id) => 'staff/$id/';
   static String activateStaff(int id) => 'staff/$id/activate/';
   static String deactivateStaff(int id) => 'staff/$id/deactivate/';
 
   // Attendance
   static const String attendance = 'attendance/';
+  static const String myAttendance = 'attendance/me/';
   static const String attendanceSummary = 'attendance/summary/';
   static const String dailyRoster = 'attendance/daily_roster/';
   static const String bulkMarkAttendance = 'attendance/bulk_mark/';
 
   // Advances
   static const String advances = 'advances/';
+  static const String myAdvances = 'advances/me/';
   static String advanceDetail(int id) => 'advances/$id/';
 
   // Payroll
   static const String payroll = 'payroll/';
+  static const String myPayroll = 'payroll/me/';
   static String payrollDetail(int id) => 'payroll/$id/';
   static const String payrollSummary = 'payroll/summary/';
   static const String generatePayroll = 'payroll/generate/';
@@ -39,4 +43,5 @@ class ApiEndpoints {
 
   // Dashboard
   static const String dashboardKpi = 'dashboard/kpi/';
+  static const String myDashboard = 'dashboard/me/';
 }

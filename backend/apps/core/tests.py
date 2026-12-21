@@ -21,7 +21,7 @@ class FactorySystemTests(TestCase):
         # Users
         self.admin = User.objects.create_superuser(username='test_admin', password='password123', role=User.Role.ADMIN)
         self.manager = User.objects.create_user(username='test_manager', password='password123', role=User.Role.MANAGER)
-        self.supervisor = User.objects.create_user(username='test_supervisor', password='password123', role=User.Role.SUPERVISOR)
+        self.employee = User.objects.create_user(username='test_user', password='password123', role=User.Role.USER)
 
         # Department & Shift
         self.dept = Department.objects.create(name='Assembly', description='Assembly line')
@@ -66,13 +66,13 @@ class FactorySystemTests(TestCase):
         })
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
-    def test_supervisor_cannot_change_salary(self):
-        """Supervisor should not be allowed to modify staff salaries"""
-        self.client.force_authenticate(user=self.supervisor)
+    def test_employee_cannot_change_salary(self):
+        """Employee should not be allowed to modify staff salaries"""
+        self.client.force_authenticate(user=self.employee)
         response = self.client.patch(f'/api/staff/{self.staff.id}/', {
             'monthly_salary': '50000.00'
         })
-        # Supervisor cannot edit staff (requires IsManagerOrAdmin)
+        # Employee cannot edit staff (requires IsManagerOrAdmin)
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
     def test_duplicate_attendance_rejection(self):
@@ -80,7 +80,7 @@ class FactorySystemTests(TestCase):
         test_date = date(2026, 9, 10)
         Attendance.objects.create(staff=self.staff, date=test_date, status=Attendance.Status.PRESENT)
 
-        self.client.force_authenticate(user=self.supervisor)
+        self.client.force_authenticate(user=self.manager)
         response = self.client.post('/api/attendance/', {
             'staff': self.staff.id,
             'date': '2026-09-10',

@@ -44,6 +44,21 @@ class StaffRepository {
     return ApiResponse.error(response.message, errors: response.errors);
   }
 
+  Future<ApiResponse<StaffModel>> getMyProfile() async {
+    final response = await _apiClient.get<Map<String, dynamic>>(
+      ApiEndpoints.myStaff,
+    );
+
+    if (response.success && response.data != null) {
+      return ApiResponse.success(StaffModel.fromJson(response.data!));
+    }
+    return ApiResponse.error(
+      response.message,
+      errors: response.errors,
+      statusCode: response.statusCode,
+    );
+  }
+
   Future<ApiResponse<StaffModel>> getStaffDetail(int id) async {
     final response = await _apiClient.get<Map<String, dynamic>>(
       ApiEndpoints.staffDetail(id),

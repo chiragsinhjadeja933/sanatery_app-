@@ -52,34 +52,6 @@ class AttendanceSerializer(serializers.ModelSerializer):
         ).exists()
 
 
-class SupervisorAttendanceSerializer(serializers.ModelSerializer):
-    employee_code = serializers.CharField(source='staff.employee_code', read_only=True)
-    staff_name = serializers.CharField(source='staff.full_name', read_only=True)
-    department_name = serializers.CharField(source='staff.department.name', read_only=True)
-    paid_day_weight = serializers.DecimalField(max_digits=3, decimal_places=1, read_only=True)
-    is_payroll_finalized = serializers.SerializerMethodField()
-
-    class Meta:
-        model = Attendance
-        fields = [
-            'id', 'staff', 'employee_code', 'staff_name', 'department_name',
-            'date', 'status', 'overtime_hours',
-            'paid_day_weight', 'is_payroll_finalized', 'remarks', 'created_at', 'updated_at'
-        ]
-        read_only_fields = ['id', 'created_at', 'updated_at']
-
-    def get_is_payroll_finalized(self, obj) -> bool:
-        finalized_keys = self.context.get('finalized_keys')
-        if finalized_keys is not None:
-            return (obj.staff_id, obj.date.month, obj.date.year) in finalized_keys
-        return Payroll.objects.filter(
-            staff_id=obj.staff_id,
-            month=obj.date.month,
-            year=obj.date.year,
-            status=Payroll.Status.FINALIZED,
-        ).exists()
-
-
 class AttendanceCreateUpdateSerializer(serializers.ModelSerializer):
     class Meta:
         model = Attendance

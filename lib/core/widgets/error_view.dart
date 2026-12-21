@@ -61,7 +61,6 @@ class ErrorView extends StatelessWidget {
                 icon: Icons.refresh_rounded,
                 onPressed: onRetry,
                 height: 44,
-                width: 150,
               ),
             ],
           ],

@@ -52,7 +52,7 @@ class AttendanceSerializer(serializers.ModelSerializer):
         ).exists()
 
 
-class SupervisorAttendanceSerializer(serializers.ModelSerializer):
+class UserAttendanceSerializer(serializers.ModelSerializer):
     employee_code = serializers.CharField(source='staff.employee_code', read_only=True)
     staff_name = serializers.CharField(source='staff.full_name', read_only=True)
     department_name = serializers.CharField(source='staff.department.name', read_only=True)

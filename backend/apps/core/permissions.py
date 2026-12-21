@@ -11,9 +11,7 @@ def _is_operational_user(user) -> bool:
 
 
 class IsAdminRole(BasePermission):
-    """
-    Allows access only to active Admin users.
-    """
+    """Allows access only to active Admin users."""
 
     def has_permission(self, request, view):
         return bool(
@@ -23,9 +21,7 @@ class IsAdminRole(BasePermission):
 
 
 class IsManagerOrAdmin(BasePermission):
-    """
-    Allows access to active Managers and Admins.
-    """
+    """Allows access to active Managers and Admins."""
 
     def has_permission(self, request, view):
         return bool(
@@ -34,13 +30,11 @@ class IsManagerOrAdmin(BasePermission):
         )
 
 
-class IsSupervisorOrAbove(BasePermission):
-    """
-    Allows access to active Supervisors, Managers, and Admins.
-    """
+class IsUserOrAbove(BasePermission):
+    """Allows access to active Users, Managers, and Admins."""
 
     def has_permission(self, request, view):
         return bool(
             _is_operational_user(request.user)
-            and (request.user.role in ['ADMIN', 'MANAGER', 'SUPERVISOR'] or request.user.is_superuser)
+            and (request.user.role in ['ADMIN', 'MANAGER', 'USER'] or request.user.is_superuser)
         )

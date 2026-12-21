@@ -3,14 +3,14 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 from django.db.models import Q
 from django.db.models.deletion import ProtectedError
-from apps.core.permissions import IsAdminRole, IsManagerOrAdmin, IsSupervisorOrAbove
+from apps.core.permissions import IsAdminRole, IsManagerOrAdmin, IsUserOrAbove
 from .models import Staff
 from .serializers import (
     StaffListSerializer,
     StaffDetailSerializer,
     StaffCreateUpdateSerializer,
-    SupervisorStaffListSerializer,
-    SupervisorStaffDetailSerializer,
+    UserStaffListSerializer,
+    UserStaffDetailSerializer,
 )
 
 class StaffViewSet(viewsets.ModelViewSet):
@@ -40,12 +40,12 @@ class StaffViewSet(viewsets.ModelViewSet):
             return StaffCreateUpdateSerializer
         can_view_comp = self._can_view_compensation(getattr(self.request, 'user', None))
         if self.action == 'retrieve':
-            return StaffDetailSerializer if can_view_comp else SupervisorStaffDetailSerializer
-        return StaffListSerializer if can_view_comp else SupervisorStaffListSerializer
+            return StaffDetailSerializer if can_view_comp else UserStaffDetailSerializer
+        return StaffListSerializer if can_view_comp else UserStaffListSerializer
 
     def get_permissions(self):
         if self.action in ['list', 'retrieve']:
-            return [IsSupervisorOrAbove()]
+            return [IsUserOrAbove()]
         if self.action in ['create', 'update', 'partial_update']:
             return [IsManagerOrAdmin()]
         if self.action in ['destroy', 'deactivate', 'activate']:

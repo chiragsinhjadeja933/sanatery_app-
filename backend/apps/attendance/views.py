@@ -9,14 +9,14 @@ from django.utils import timezone
 from datetime import datetime
 from decimal import Decimal
 
-from apps.core.permissions import IsSupervisorOrAbove
+from apps.core.permissions import IsUserOrAbove
 from apps.payroll.models import Payroll
 from apps.staff.models import Staff
 from .models import Attendance, AttendanceSyncOperation
 from .services import AttendanceService
 from .serializers import (
     AttendanceSerializer,
-    SupervisorAttendanceSerializer,
+    UserAttendanceSerializer,
     AttendanceCreateUpdateSerializer,
     BulkAttendanceSubmissionSerializer
 )
@@ -29,7 +29,7 @@ class AttendanceViewSet(viewsets.ModelViewSet):
     - Daily summary KPI calculations.
     """
     queryset = Attendance.objects.select_related('staff', 'staff__department').all().order_by('-date', 'staff__employee_code')
-    permission_classes = [IsSupervisorOrAbove]
+    permission_classes = [IsUserOrAbove]
 
     @staticmethod
     def _can_view_compensation(user) -> bool:
@@ -54,7 +54,7 @@ class AttendanceViewSet(viewsets.ModelViewSet):
             return AttendanceCreateUpdateSerializer
         if self._can_view_compensation(getattr(self.request, 'user', None)):
             return AttendanceSerializer
-        return SupervisorAttendanceSerializer
+        return UserAttendanceSerializer
 
     def get_queryset(self):
         qs = super().get_queryset()

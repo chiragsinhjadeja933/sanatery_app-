@@ -7,11 +7,12 @@ class User(AbstractUser):
     class Role(models.TextChoices):
         ADMIN = 'ADMIN', 'Admin'
         MANAGER = 'MANAGER', 'Manager'
-        SUPERVISOR = 'SUPERVISOR', 'Supervisor'
+        USER = 'USER', 'User'
 
     class AccountStatus(models.TextChoices):
         PENDING_VERIFICATION = 'PENDING_VERIFICATION', 'Pending Verification'
         ACTIVE = 'ACTIVE', 'Active'
+        SUSPENDED = 'SUSPENDED', 'Suspended'
         DISABLED = 'DISABLED', 'Disabled'
 
     firebase_uid = models.CharField(
@@ -31,9 +32,9 @@ class User(AbstractUser):
     role = models.CharField(
         max_length=20,
         choices=Role.choices,
-        default=Role.SUPERVISOR,
+        default=Role.USER,
         db_index=True,
-        help_text='Designates the system role and permission level.',
+        help_text='Designates the system role and permission level (ADMIN, MANAGER, USER).',
     )
     phone = models.CharField(
         max_length=20,
@@ -67,11 +68,25 @@ class User(AbstractUser):
                 condition=~Q(phone=''),
                 name='unique_non_empty_user_phone',
             ),
+            models.CheckConstraint(
+                condition=Q(role__in=['ADMIN', 'MANAGER', 'USER']),
+                name='valid_user_role',
+            ),
+            models.CheckConstraint(
+                condition=Q(
+                    account_status__in=[
+                        'PENDING_VERIFICATION',
+                        'ACTIVE',
+                        'SUSPENDED',
+                        'DISABLED',
+                    ]
+                ),
+                name='valid_user_account_status',
+            ),
         ]
 
     def __str__(self):
-        label = self.display_name
-        return f'{label} ({self.get_role_display()})'
+        return f'{self.display_name} ({self.get_role_display()})'
 
     @property
     def display_name(self) -> str:
@@ -97,8 +112,8 @@ class User(AbstractUser):
         return self.role == self.Role.MANAGER
 
     @property
-    def is_supervisor(self):
-        return self.role == self.Role.SUPERVISOR
+    def is_regular_user(self):
+        return self.role == self.Role.USER
 
     def save(self, *args, **kwargs):
         if self.email:
@@ -145,3 +160,52 @@ class EmailOTP(models.Model):
 
     def __str__(self):
         return f'EmailOTP(user_id={self.user_id}, used={self.is_used}, invalidated={self.is_invalidated})'
+
+
+class AuditLog(models.Model):
+    """Immutable audit log recording authentication, role, and account lifecycle actions."""
+
+    class Action(models.TextChoices):
+        ADMIN_CREATED = 'ADMIN_CREATED', 'Admin Created'
+        USER_REGISTERED = 'USER_REGISTERED', 'User Registered'
+        USER_CREATED = 'USER_CREATED', 'User Created'
+        USER_UPDATED = 'USER_UPDATED', 'User Updated'
+        MANAGER_PROMOTED = 'MANAGER_PROMOTED', 'Promoted to Manager'
+        MANAGER_DEMOTED = 'MANAGER_DEMOTED', 'Demoted to User'
+        ROLE_CHANGED = 'ROLE_CHANGED', 'Role Changed'
+        ACCOUNT_ACTIVATED = 'ACCOUNT_ACTIVATED', 'Account Activated'
+        ACCOUNT_SUSPENDED = 'ACCOUNT_SUSPENDED', 'Account Suspended'
+        ACCOUNT_DEACTIVATED = 'ACCOUNT_DEACTIVATED', 'Account Deactivated'
+        PASSWORD_RESET_INITIATED = 'PASSWORD_RESET_INITIATED', 'Password Reset Initiated'
+
+    actor = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='audit_actions_performed',
+    )
+    target_user = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='audit_actions_received',
+    )
+    action = models.CharField(max_length=40, choices=Action.choices, db_index=True)
+    previous_value = models.JSONField(default=dict, blank=True)
+    new_value = models.JSONField(default=dict, blank=True)
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        db_table = 'audit_logs'
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['target_user', '-created_at'], name='audit_target_created_idx'),
+            models.Index(fields=['action', '-created_at'], name='audit_action_created_idx'),
+        ]
+
+    def __str__(self):
+        return f'AuditLog({self.action}, actor={self.actor_id}, target={self.target_user_id})'

@@ -42,7 +42,7 @@ class RoleBasedAccessControlTests(TestCase):
         self.supervisor = User.objects.create_user(
             username='rbac_supervisor',
             password='password123',
-            role=User.Role.SUPERVISOR,
+            role=User.Role.USER,
         )
 
         self.dept = Department.objects.create(name='Finishing', description='Finishing')
@@ -181,7 +181,7 @@ class StaffSalaryEditAndOvertimeRemovalTests(TestCase):
         self.supervisor = User.objects.create_user(
             username='sal_supervisor',
             password='password123',
-            role=User.Role.SUPERVISOR,
+            role=User.Role.USER,
         )
         self.dept = Department.objects.create(name='Kiln', description='Kiln firing')
         self.shift = Shift.objects.create(name='Day', start_time=time(8, 0), end_time=time(16, 0))

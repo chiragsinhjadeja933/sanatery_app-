@@ -104,7 +104,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                   children: [
                     const AuthBrandHeader(
                       title: 'Create your account',
-                      subtitle: 'Register as a Floor Supervisor. Both email and phone verification are required.',
+                      subtitle: 'Register for a standard User account. Both email and phone verification are required.',
                     ),
                     const SizedBox(height: 20),
                     const AuthVerificationStepBar(currentStep: 1),
@@ -298,7 +298,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                                 SizedBox(width: 8),
                                 Expanded(
                                   child: Text(
-                                    'New accounts start with the Supervisor role. Admin and Manager roles are assigned by administrators.',
+                                    'New accounts automatically receive the User role. Only an Administrator can promote a User to Manager.',
                                     style: TextStyle(fontSize: 12, color: AppColors.infoDark, height: 1.3),
                                   ),
                                 ),

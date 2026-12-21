@@ -17,10 +17,18 @@ class ApiEndpoints {
   static const String logout = 'auth/logout/';
   static const String currentUser = 'auth/me/';
   static const String users = 'users/';
+  static const String usersSummary = 'users/summary/';
+  static const String managers = 'users/managers/';
+  static const String auditLogs = 'users/audit-logs/';
   static String userDetail(int id) => 'users/$id/';
+  static String userAuditLogs(int id) => 'users/$id/audit-logs/';
+  static String promoteUser(int id) => 'users/$id/promote/';
+  static String demoteUser(int id) => 'users/$id/demote/';
   static String activateUser(int id) => 'users/$id/activate/';
+  static String suspendUser(int id) => 'users/$id/suspend/';
   static String deactivateUser(int id) => 'users/$id/deactivate/';
   static String updateUserRole(int id) => 'users/$id/role/';
+  static String resetUserPassword(int id) => 'users/$id/reset-password/';
 
   // Departments & Shifts
   static const String departments = 'departments/';

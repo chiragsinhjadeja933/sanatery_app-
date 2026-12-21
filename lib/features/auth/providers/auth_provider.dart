@@ -172,13 +172,15 @@ class AuthNotifier extends StateNotifier<AuthState> {
       return;
     }
 
-    if (res.status == 'DISABLED') {
+    if (res.status == 'DISABLED' || res.status == 'SUSPENDED') {
       state = AuthState(
         status: AuthStatus.disabled,
         user: user,
         baseUrl: baseUrl,
         pendingEmail: user?.email ?? fallbackEmail,
-        errorMessage: 'Your account has been disabled. Please contact your administrator.',
+        errorMessage: res.status == 'SUSPENDED'
+            ? 'Your account has been suspended. Please contact your administrator.'
+            : 'Your account has been disabled. Please contact your administrator.',
       );
       return;
     }
@@ -265,7 +267,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
         return false;
       }
 
-      if (res.code == 'account_disabled') {
+      if (res.code == 'account_disabled' || res.code == 'account_suspended') {
         state = AuthState(
           status: AuthStatus.disabled,
           baseUrl: baseUrl,

@@ -82,3 +82,77 @@ class OtpActionResult {
     );
   }
 }
+
+class UserSummaryStats {
+  final int totalUsers;
+  final int totalManagers;
+  final int totalAdmins;
+  final int activeAccounts;
+  final int suspendedAccounts;
+  final int disabledAccounts;
+  final int pendingAccounts;
+
+  const UserSummaryStats({
+    this.totalUsers = 0,
+    this.totalManagers = 0,
+    this.totalAdmins = 0,
+    this.activeAccounts = 0,
+    this.suspendedAccounts = 0,
+    this.disabledAccounts = 0,
+    this.pendingAccounts = 0,
+  });
+
+  factory UserSummaryStats.fromJson(Map<String, dynamic> json) {
+    return UserSummaryStats(
+      totalUsers: json['total_users'] as int? ?? 0,
+      totalManagers: json['total_managers'] as int? ?? 0,
+      totalAdmins: json['total_admins'] as int? ?? 0,
+      activeAccounts: json['active_accounts'] as int? ?? 0,
+      suspendedAccounts: json['suspended_accounts'] as int? ?? 0,
+      disabledAccounts: json['disabled_accounts'] as int? ?? 0,
+      pendingAccounts: json['pending_accounts'] as int? ?? 0,
+    );
+  }
+}
+
+class AuditLogEntry {
+  final int id;
+  final String action;
+  final String actorName;
+  final String actorEmail;
+  final String targetName;
+  final String targetEmail;
+  final Map<String, dynamic> previousValue;
+  final Map<String, dynamic> newValue;
+  final String createdAt;
+
+  const AuditLogEntry({
+    required this.id,
+    required this.action,
+    required this.actorName,
+    required this.actorEmail,
+    required this.targetName,
+    required this.targetEmail,
+    required this.previousValue,
+    required this.newValue,
+    required this.createdAt,
+  });
+
+  factory AuditLogEntry.fromJson(Map<String, dynamic> json) {
+    return AuditLogEntry(
+      id: json['id'] as int? ?? 0,
+      action: json['action'] as String? ?? '',
+      actorName: json['actor_name'] as String? ?? 'System',
+      actorEmail: json['actor_email'] as String? ?? '',
+      targetName: json['target_name'] as String? ?? '',
+      targetEmail: json['target_email'] as String? ?? '',
+      previousValue: json['previous_value'] is Map<String, dynamic>
+          ? json['previous_value'] as Map<String, dynamic>
+          : const {},
+      newValue: json['new_value'] is Map<String, dynamic>
+          ? json['new_value'] as Map<String, dynamic>
+          : const {},
+      createdAt: json['created_at'] as String? ?? '',
+    );
+  }
+}

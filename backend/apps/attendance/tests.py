@@ -26,7 +26,7 @@ class AttendanceIntegrityAndPayrollLockTests(TransactionTestCase):
         self.supervisor = User.objects.create_user(
             username='att_supervisor',
             password='password123',
-            role=User.Role.SUPERVISOR,
+            role=User.Role.USER,
         )
         self.dept = Department.objects.create(name='Kiln', description='Kiln line')
         self.shift = Shift.objects.create(
@@ -409,7 +409,7 @@ class EditableOvertimePaymentTests(TransactionTestCase):
         self.supervisor = User.objects.create_user(
             username='ot_supervisor',
             password='password123',
-            role=User.Role.SUPERVISOR,
+            role=User.Role.USER,
         )
         self.dept = Department.objects.create(name='Packing', description='Packing')
         self.shift = Shift.objects.create(name='Day', start_time=time(8, 0), end_time=time(16, 0))

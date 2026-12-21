@@ -9,6 +9,7 @@ import '../../../core/widgets/status_badge.dart';
 import '../../advances/views/add_advance_modal.dart';
 import '../../attendance/views/daily_roster_screen.dart';
 import '../../auth/providers/auth_provider.dart';
+import '../../auth/views/users_screen.dart';
 import '../../departments/views/departments_screen.dart';
 import '../../shifts/views/shifts_screen.dart';
 import '../../staff/views/staff_form_screen.dart';
@@ -29,6 +30,19 @@ class DashboardScreen extends ConsumerWidget {
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
+        leading: IconButton(
+          icon: const Icon(Icons.menu_rounded),
+          tooltip: 'Open Menu',
+          onPressed: () {
+            // Open MainNavigationShell's Drawer from any platform (including Chrome)
+            final parentScaffold = context.findAncestorStateOfType<ScaffoldState>();
+            if (parentScaffold?.hasDrawer ?? false) {
+              parentScaffold!.openDrawer();
+            } else {
+              Scaffold.maybeOf(context)?.openDrawer();
+            }
+          },
+        ),
         title: Row(
           children: [
             Container(
@@ -110,6 +124,7 @@ class DashboardScreen extends ConsumerWidget {
                   _buildQuickActions(
                     context,
                     isManagerOrAdmin: user?.isManagerOrAdmin ?? false,
+                    isAdmin: user?.isAdmin ?? false,
                   ),
                   const SizedBox(height: 20),
 
@@ -479,6 +494,7 @@ class DashboardScreen extends ConsumerWidget {
   Widget _buildQuickActions(
     BuildContext context, {
     required bool isManagerOrAdmin,
+    required bool isAdmin,
   }) {
     return Row(
       children: [
@@ -550,6 +566,23 @@ class DashboardScreen extends ConsumerWidget {
             },
           ),
         ),
+        if (isAdmin) ...[
+          const SizedBox(width: 10),
+          Expanded(
+            child: _buildActionCard(
+              context,
+              title: 'Users',
+              icon: Icons.manage_accounts_outlined,
+              color: AppColors.accentDark,
+              onTap: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const UsersScreen()),
+                );
+              },
+            ),
+          ),
+        ],
       ],
     );
   }

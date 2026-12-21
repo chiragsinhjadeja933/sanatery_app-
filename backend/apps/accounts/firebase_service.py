@@ -183,3 +183,25 @@ def create_firebase_user(email: str, password: str, display_name: str = '', phon
     if phone_number:
         kwargs['phone_number'] = phone_number
     return firebase_auth.create_user(**kwargs)
+
+
+def get_firebase_user_by_email(email: str):
+    """Fetches a Firebase Auth user by email, returning None if not found."""
+    app = get_firebase_app()
+    try:
+        return firebase_auth.get_user_by_email(email, app=app)
+    except firebase_auth.UserNotFoundError:
+        return None
+    except Exception as exc:
+        logger.warning('Failed to lookup Firebase user by email: %s', type(exc).__name__)
+        raise FirebaseServiceError('Unable to verify identity with authentication provider.') from exc
+
+
+def generate_password_reset_link(email: str) -> str:
+    """Generates a Firebase password reset link via Admin SDK. Caller must never log the link."""
+    app = get_firebase_app()
+    try:
+        return firebase_auth.generate_password_reset_link(email, app=app)
+    except Exception as exc:
+        logger.warning('Failed to generate password reset link: %s', type(exc).__name__)
+        raise FirebaseServiceError('Unable to generate password recovery link.') from exc

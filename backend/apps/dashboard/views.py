@@ -5,7 +5,7 @@ from django.utils import timezone
 from django.db.models import Sum, Count
 from decimal import Decimal
 
-from apps.core.permissions import IsSupervisorOrAbove
+from apps.core.permissions import IsUserOrAbove
 from apps.staff.models import Staff
 from apps.departments.models import Department
 from apps.shifts.models import Shift
@@ -18,7 +18,7 @@ class DashboardKPIView(APIView):
     Returns aggregated factory KPIs for the mobile dashboard.
     Financial payroll/advance totals are restricted to Admin and Manager roles.
     """
-    permission_classes = [IsSupervisorOrAbove]
+    permission_classes = [IsUserOrAbove]
 
     def get(self, request):
         today = timezone.localdate()

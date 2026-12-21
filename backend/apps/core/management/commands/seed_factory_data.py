@@ -27,7 +27,7 @@ class Command(BaseCommand):
         users_data = [
             ('admin', os.getenv('SEED_ADMIN_PASSWORD', 'admin123'), User.Role.ADMIN, 'System Admin', '9876543210', True),
             ('manager', os.getenv('SEED_MANAGER_PASSWORD', 'manager123'), User.Role.MANAGER, 'Factory Manager', '9876543211', False),
-            ('supervisor', os.getenv('SEED_SUPERVISOR_PASSWORD', 'supervisor123'), User.Role.SUPERVISOR, 'Floor Supervisor', '9876543212', False),
+            ('user', os.getenv('SEED_USER_PASSWORD', 'user12345'), User.Role.USER, 'Standard User', '9876543212', False),
         ]
 
         for username, password, role, name, phone, is_super in users_data:

@@ -1,6 +1,6 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
-from .models import EmailOTP, User
+from .models import AuditLog, EmailOTP, User
 
 
 @admin.register(User)
@@ -54,4 +54,21 @@ class EmailOTPAdmin(admin.ModelAdmin):
     readonly_fields = ('user', 'email', 'otp_hash', 'salt', 'created_at', 'expires_at', 'attempts', 'ip_address')
 
     def has_add_permission(self, request):
+        return False
+
+
+@admin.register(AuditLog)
+class AuditLogAdmin(admin.ModelAdmin):
+    list_display = ('action', 'actor', 'target_user', 'ip_address', 'created_at')
+    list_filter = ('action',)
+    search_fields = ('actor__email', 'target_user__email', 'action')
+    readonly_fields = ('actor', 'target_user', 'action', 'previous_value', 'new_value', 'ip_address', 'metadata', 'created_at')
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
         return False

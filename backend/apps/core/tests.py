@@ -29,7 +29,7 @@ class FactorySystemTests(TestCase):
             account_status=User.AccountStatus.ACTIVE,
         )
         self.manager = User.objects.create_user(username='test_manager', password='password123', role=User.Role.MANAGER)
-        self.supervisor = User.objects.create_user(username='test_supervisor', password='password123', role=User.Role.SUPERVISOR)
+        self.supervisor = User.objects.create_user(username='test_user', password='password123', role=User.Role.USER)
 
         # Department & Shift
         self.dept = Department.objects.create(name='Assembly', description='Assembly line')

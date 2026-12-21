@@ -69,6 +69,12 @@ class FirebaseAuthentication(authentication.BaseAuthentication):
                 code='profile_not_found',
             )
 
+        if user.account_status == User.AccountStatus.SUSPENDED:
+            raise exceptions.PermissionDenied(
+                'Your account has been suspended. Please contact your administrator.',
+                code='account_suspended',
+            )
+
         if user.account_status == User.AccountStatus.DISABLED:
             raise exceptions.PermissionDenied(
                 'This account has been disabled. Please contact your administrator.',

@@ -1,7 +1,7 @@
 enum UserRole {
   admin,
   manager,
-  supervisor;
+  user;
 
   static UserRole fromString(String? roleStr) {
     switch (roleStr?.toUpperCase()) {
@@ -9,10 +9,9 @@ enum UserRole {
         return UserRole.admin;
       case 'MANAGER':
         return UserRole.manager;
-      case 'SUPERVISOR':
-        return UserRole.supervisor;
+      case 'USER':
       default:
-        return UserRole.supervisor;
+        return UserRole.user;
     }
   }
 
@@ -22,8 +21,8 @@ enum UserRole {
         return 'Admin';
       case UserRole.manager:
         return 'Manager';
-      case UserRole.supervisor:
-        return 'Supervisor';
+      case UserRole.user:
+        return 'User';
     }
   }
 
@@ -33,8 +32,8 @@ enum UserRole {
         return 'ADMIN';
       case UserRole.manager:
         return 'MANAGER';
-      case UserRole.supervisor:
-        return 'SUPERVISOR';
+      case UserRole.user:
+        return 'USER';
     }
   }
 }
@@ -42,12 +41,15 @@ enum UserRole {
 enum AccountStatus {
   pendingVerification,
   active,
+  suspended,
   disabled;
 
   static AccountStatus fromString(String? value) {
     switch (value?.toUpperCase()) {
       case 'PENDING_VERIFICATION':
         return AccountStatus.pendingVerification;
+      case 'SUSPENDED':
+        return AccountStatus.suspended;
       case 'DISABLED':
         return AccountStatus.disabled;
       case 'ACTIVE':
@@ -62,6 +64,8 @@ enum AccountStatus {
         return 'Pending';
       case AccountStatus.active:
         return 'Active';
+      case AccountStatus.suspended:
+        return 'Suspended';
       case AccountStatus.disabled:
         return 'Disabled';
     }
@@ -73,6 +77,8 @@ enum AccountStatus {
         return 'PENDING_VERIFICATION';
       case AccountStatus.active:
         return 'ACTIVE';
+      case AccountStatus.suspended:
+        return 'SUSPENDED';
       case AccountStatus.disabled:
         return 'DISABLED';
     }
@@ -120,6 +126,8 @@ class UserModel {
   }
 
   bool get isAdmin => role == UserRole.admin;
+  bool get isManager => role == UserRole.manager;
+  bool get isUser => role == UserRole.user;
   bool get isManagerOrAdmin => role == UserRole.admin || role == UserRole.manager;
   bool get isOperational => isActive && accountStatus == AccountStatus.active;
   bool get isFullyVerified => emailVerified && phoneVerified;

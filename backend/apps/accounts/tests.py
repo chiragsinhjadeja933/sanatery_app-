@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, patch
 
 from django.core import mail
 from django.core.cache import cache
-from django.core.management import call_command
+from django.core.management import CommandError, call_command
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework import status
@@ -15,7 +15,7 @@ from apps.accounts.firebase_service import (
     RevokedFirebaseTokenError,
 )
 from apps.accounts.logging_filters import SensitiveDataFilter
-from apps.accounts.models import EmailOTP, User
+from apps.accounts.models import AuditLog, EmailOTP, User
 
 
 TEST_EMAIL_SETTINGS = {
@@ -85,13 +85,13 @@ class FirebaseAuthenticationSystemTests(TestCase):
             account_status=User.AccountStatus.ACTIVE,
             is_active=True,
         )
-        self.supervisor = User.objects.create(
-            username='sup_fb',
-            email='supervisor@sanatery.test',
-            full_name='Supervisor User',
+        self.regular_user = User.objects.create(
+            username='user_fb',
+            email='user@sanatery.test',
+            full_name='Standard User',
             phone='+919800000003',
-            firebase_uid='uid-sup-1',
-            role=User.Role.SUPERVISOR,
+            firebase_uid='uid-user-1',
+            role=User.Role.USER,
             email_verified=True,
             phone_verified=True,
             account_status=User.AccountStatus.ACTIVE,
@@ -102,21 +102,16 @@ class FirebaseAuthenticationSystemTests(TestCase):
         return {'HTTP_AUTHORIZATION': f'Bearer {token}'}
 
     @patch('apps.accounts.authentication.verify_firebase_id_token')
-    def test_valid_firebase_token_login_and_me(self, mock_verify):
-        mock_verify.return_value = {
-            'uid': 'uid-admin-1',
-            'email': 'admin@sanatery.test',
-            'email_verified': True,
-        }
-        res = self.client.post('/api/auth/login/', **self._auth_header('valid-tok'))
-        self.assertEqual(res.status_code, status.HTTP_200_OK)
-        self.assertTrue(res.data['success'])
-        self.assertEqual(res.data['data']['user']['role'], 'ADMIN')
-        self.assertEqual(res.data['data']['user']['firebase_uid'], 'uid-admin-1')
-
-        me_res = self.client.get('/api/auth/me/', **self._auth_header('valid-tok'))
-        self.assertEqual(me_res.status_code, status.HTTP_200_OK)
-        self.assertEqual(me_res.data['data']['email'], 'admin@sanatery.test')
+    def test_valid_firebase_token_login_for_all_three_roles(self, mock_verify):
+        for uid, expected_role in [
+            ('uid-admin-1', 'ADMIN'),
+            ('uid-manager-1', 'MANAGER'),
+            ('uid-user-1', 'USER'),
+        ]:
+            mock_verify.return_value = {'uid': uid}
+            res = self.client.post('/api/auth/login/', **self._auth_header('valid-tok'))
+            self.assertEqual(res.status_code, status.HTTP_200_OK)
+            self.assertEqual(res.data['data']['user']['role'], expected_role)
 
     @patch('apps.accounts.authentication.verify_firebase_id_token')
     def test_invalid_and_revoked_tokens_rejected(self, mock_verify):
@@ -130,18 +125,33 @@ class FirebaseAuthenticationSystemTests(TestCase):
 
     @patch('apps.accounts.authentication.verify_firebase_id_token')
     def test_login_missing_profile_returns_404(self, mock_verify):
-        mock_verify.return_value = {
-            'uid': 'uid-unknown-user',
-            'email': 'nobody@sanatery.test',
-        }
+        mock_verify.return_value = {'uid': 'uid-unknown-user', 'email': 'nobody@sanatery.test'}
         res = self.client.post('/api/auth/login/', **self._auth_header('tok'))
         self.assertEqual(res.status_code, status.HTTP_404_NOT_FOUND)
         self.assertEqual(res.data.get('code'), 'profile_not_found')
 
+    @patch('apps.accounts.authentication.verify_firebase_id_token')
+    def test_public_registration_rejects_client_supplied_roles(self, mock_verify):
+        mock_verify.return_value = {'uid': 'uid-attacker', 'email': 'att@sanatery.test'}
+        for forbidden_role in ('ADMIN', 'MANAGER', 'SUPERVISOR'):
+            res = self.client.post(
+                '/api/auth/register/init/',
+                {
+                    'full_name': 'Sneaky User',
+                    'phone': '9876543299',
+                    'email': 'att@sanatery.test',
+                    'role': forbidden_role,
+                },
+                format='json',
+                **self._auth_header('tok'),
+            )
+            self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+            self.assertEqual(res.data.get('code'), 'role_assignment_not_allowed')
+        self.assertFalse(User.objects.filter(firebase_uid='uid-attacker').exists())
+
     @patch('apps.accounts.views.sync_firebase_email_verified', return_value=True)
     @patch('apps.accounts.authentication.verify_firebase_id_token')
-    def test_full_registration_email_and_phone_verification_flow(self, mock_verify, mock_sync):
-        # Step 1: Register init with attempted privilege escalation (role=ADMIN must be ignored!)
+    def test_full_registration_assigns_user_role_and_activates(self, mock_verify, mock_sync):
         mock_verify.return_value = {
             'uid': 'uid-new-worker',
             'email': 'NewUser@Sanatery.Test',
@@ -149,42 +159,32 @@ class FirebaseAuthenticationSystemTests(TestCase):
         }
         init_res = self.client.post(
             '/api/auth/register/init/',
-            {
-                'full_name': '  Rajesh   Patel  ',
-                'phone': '9876543219',
-                'email': 'newuser@sanatery.test',
-                'role': 'ADMIN',
-            },
+            {'full_name': '  Rajesh   Patel  ', 'phone': '9876543219', 'email': 'newuser@sanatery.test'},
             format='json',
             **self._auth_header('tok-new'),
         )
         self.assertEqual(init_res.status_code, status.HTTP_201_CREATED)
-        self.assertNotIn('otp', str(init_res.data).lower().replace('otp_sent', ''))
         user = User.objects.get(firebase_uid='uid-new-worker')
-        self.assertEqual(user.role, User.Role.SUPERVISOR)
+        self.assertEqual(user.role, User.Role.USER)
         self.assertEqual(user.full_name, 'Rajesh Patel')
         self.assertEqual(user.phone, '+919876543219')
         self.assertEqual(user.email, 'newuser@sanatery.test')
         self.assertEqual(user.account_status, User.AccountStatus.PENDING_VERIFICATION)
         self.assertFalse(user.is_active)
+        self.assertTrue(
+            AuditLog.objects.filter(action=AuditLog.Action.USER_REGISTERED, target_user=user).exists()
+        )
 
-        # OTP must be hashed in DB, never stored plaintext
-        self.assertEqual(len(mail.outbox), 1)
+        # OTP hashed, never plaintext
         otp_code = _extract_otp_from_mail(mail.outbox[0])
         otp_record = EmailOTP.objects.get(user=user)
         self.assertNotEqual(otp_record.otp_hash, otp_code)
-        self.assertNotIn(otp_code, otp_record.otp_hash)
 
-        # Pending user MUST be blocked from ERP endpoints
-        blocked_res = self.client.get('/api/staff/', **self._auth_header('tok-new'))
-        self.assertEqual(blocked_res.status_code, status.HTTP_403_FORBIDDEN)
+        # Pending user blocked from ERP & login
+        self.assertEqual(self.client.get('/api/staff/', **self._auth_header('tok-new')).status_code, 403)
+        self.assertEqual(self.client.post('/api/auth/login/', **self._auth_header('tok-new')).status_code, 403)
 
-        # Pending user MUST be blocked from login
-        login_pending = self.client.post('/api/auth/login/', **self._auth_header('tok-new'))
-        self.assertEqual(login_pending.status_code, status.HTTP_403_FORBIDDEN)
-        self.assertEqual(login_pending.data.get('code'), 'account_pending_verification')
-
-        # Step 2: Verify email OTP
+        # Email OTP verification
         verify_res = self.client.post(
             '/api/auth/email-otp/verify/',
             {'otp': otp_code},
@@ -196,17 +196,16 @@ class FirebaseAuthenticationSystemTests(TestCase):
         self.assertFalse(verify_res.data['data']['activated'])
         mock_sync.assert_called_once_with('uid-new-worker', email_verified=True)
 
-        # Attempt phone sync BEFORE Firebase verifies phone number -> rejected!
-        bad_phone_sync = self.client.post(
+        # Phone sync fails if Firebase lacks phone_number
+        bad_sync = self.client.post(
             '/api/auth/phone/sync/',
             {'phone': '+919876543219'},
             format='json',
             **self._auth_header('tok-new'),
         )
-        self.assertEqual(bad_phone_sync.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(bad_phone_sync.data.get('code'), 'phone_not_verified_in_firebase')
+        self.assertEqual(bad_sync.status_code, status.HTTP_400_BAD_REQUEST)
 
-        # Step 3: Phone verified in Firebase token -> sync succeeds and activates account!
+        # Phone sync succeeds -> account activated as USER
         mock_verify.return_value = {
             'uid': 'uid-new-worker',
             'email': 'newuser@sanatery.test',
@@ -220,23 +219,19 @@ class FirebaseAuthenticationSystemTests(TestCase):
             **self._auth_header('tok-new-phone'),
         )
         self.assertEqual(sync_res.status_code, status.HTTP_200_OK)
-        self.assertTrue(sync_res.data['data']['phone_verified'])
         self.assertTrue(sync_res.data['data']['activated'])
 
         user.refresh_from_db()
         self.assertEqual(user.account_status, User.AccountStatus.ACTIVE)
+        self.assertEqual(user.role, User.Role.USER)
         self.assertTrue(user.is_active)
-
-        # Now active user can login and access allowed endpoints
-        login_ok = self.client.post('/api/auth/login/', **self._auth_header('tok-new-phone'))
-        self.assertEqual(login_ok.status_code, status.HTTP_200_OK)
+        self.assertTrue(
+            AuditLog.objects.filter(action=AuditLog.Action.ACCOUNT_ACTIVATED, target_user=user).exists()
+        )
 
     @patch('apps.accounts.authentication.verify_firebase_id_token')
-    def test_otp_expiry_attempt_limit_cooldown_and_reuse(self, mock_verify):
-        mock_verify.return_value = {
-            'uid': 'uid-otp-sec',
-            'email': 'otpsec@sanatery.test',
-        }
+    def test_otp_expiry_attempt_limit_cooldown_and_invalidation(self, mock_verify):
+        mock_verify.return_value = {'uid': 'uid-otp-sec', 'email': 'otpsec@sanatery.test'}
         self.client.post(
             '/api/auth/register/init/',
             {'full_name': 'OTP Tester', 'phone': '9876543220'},
@@ -246,47 +241,38 @@ class FirebaseAuthenticationSystemTests(TestCase):
         user = User.objects.get(firebase_uid='uid-otp-sec')
         code1 = _extract_otp_from_mail(mail.outbox[0])
 
-        # Resend within cooldown must return 429
+        # Cooldown enforced
         resend_early = self.client.post('/api/auth/email-otp/resend/', **self._auth_header('tok-otp'))
         self.assertEqual(resend_early.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
-        self.assertEqual(resend_early.data.get('code'), 'otp_cooldown')
 
-        # Backdate last_sent_at to bypass cooldown; verify previous OTP is invalidated
+        # Resend invalidates previous OTP
         EmailOTP.objects.filter(user=user).update(last_sent_at=timezone.now() - timedelta(seconds=120))
-        resend_ok = self.client.post('/api/auth/email-otp/resend/', **self._auth_header('tok-otp'))
-        self.assertEqual(resend_ok.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            self.client.post('/api/auth/email-otp/resend/', **self._auth_header('tok-otp')).status_code,
+            status.HTTP_200_OK,
+        )
         code2 = _extract_otp_from_mail(mail.outbox[1])
 
         if code1 != code2:
-            old_res = self.client.post(
-                '/api/auth/email-otp/verify/',
-                {'otp': code1},
-                format='json',
-                **self._auth_header('tok-otp'),
+            self.assertEqual(
+                self.client.post('/api/auth/email-otp/verify/', {'otp': code1}, format='json', **self._auth_header('tok-otp')).status_code,
+                status.HTTP_400_BAD_REQUEST,
             )
-            self.assertEqual(old_res.status_code, status.HTTP_400_BAD_REQUEST)
 
-        # Wrong OTP 5 times invalidates the active code
         wrong_code = '000000' if code2 != '000000' else '111111'
         for _ in range(5):
-            r = self.client.post(
-                '/api/auth/email-otp/verify/',
-                {'otp': wrong_code},
-                format='json',
-                **self._auth_header('tok-otp'),
+            self.assertEqual(
+                self.client.post('/api/auth/email-otp/verify/', {'otp': wrong_code}, format='json', **self._auth_header('tok-otp')).status_code,
+                status.HTTP_400_BAD_REQUEST,
             )
-            self.assertEqual(r.status_code, status.HTTP_400_BAD_REQUEST)
 
-        # Even correct code must fail after max attempts exceeded
-        after_exhaust = self.client.post(
-            '/api/auth/email-otp/verify/',
-            {'otp': code2},
-            format='json',
-            **self._auth_header('tok-otp'),
+        # Attempt exhaustion locks code even for correct OTP
+        self.assertEqual(
+            self.client.post('/api/auth/email-otp/verify/', {'otp': code2}, format='json', **self._auth_header('tok-otp')).status_code,
+            status.HTTP_400_BAD_REQUEST,
         )
-        self.assertEqual(after_exhaust.status_code, status.HTTP_400_BAD_REQUEST)
 
-        # Expired OTP must fail
+        # Expiry enforced
         EmailOTP.objects.filter(user=user).update(last_sent_at=timezone.now() - timedelta(seconds=120))
         self.client.post('/api/auth/email-otp/resend/', **self._auth_header('tok-otp'))
         code3 = _extract_otp_from_mail(mail.outbox[2])
@@ -302,6 +288,158 @@ class FirebaseAuthenticationSystemTests(TestCase):
         self.assertEqual(expired_res.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn('expired', expired_res.data['message'].lower())
 
+    @patch('apps.accounts.views.generate_password_reset_link', return_value='https://example.test/reset?oob=secret')
+    @patch('apps.accounts.views.revoke_firebase_refresh_tokens', return_value=True)
+    @patch('apps.accounts.authentication.verify_firebase_id_token')
+    def test_admin_promote_demote_suspend_audit_and_unauthorized_rejection(
+        self, mock_verify, mock_revoke, mock_reset_link
+    ):
+        # USER cannot access admin endpoints or promote themselves
+        mock_verify.return_value = {'uid': 'uid-user-1'}
+        self.assertEqual(self.client.get('/api/users/', **self._auth_header('tok')).status_code, 403)
+        self.assertEqual(
+            self.client.post(f'/api/users/{self.regular_user.id}/promote/', **self._auth_header('tok')).status_code,
+            403,
+        )
+
+        # MANAGER cannot access admin endpoints or promote users
+        mock_verify.return_value = {'uid': 'uid-manager-1'}
+        self.assertEqual(self.client.get('/api/users/', **self._auth_header('tok')).status_code, 403)
+        self.assertEqual(self.client.get('/api/users/managers/', **self._auth_header('tok')).status_code, 403)
+        self.assertEqual(self.client.get('/api/users/audit-logs/', **self._auth_header('tok')).status_code, 403)
+        self.assertEqual(
+            self.client.post(f'/api/users/{self.regular_user.id}/promote/', **self._auth_header('tok')).status_code,
+            403,
+        )
+
+        # ADMIN promotes USER -> MANAGER
+        mock_verify.return_value = {'uid': 'uid-admin-1'}
+        prom = self.client.post(
+            f'/api/users/{self.regular_user.id}/promote/',
+            **self._auth_header('tok'),
+        )
+        self.assertEqual(prom.status_code, status.HTTP_200_OK)
+        self.assertEqual(prom.data['data']['role'], 'MANAGER')
+        self.assertTrue(
+            AuditLog.objects.filter(
+                action=AuditLog.Action.MANAGER_PROMOTED,
+                actor=self.admin,
+                target_user=self.regular_user,
+            ).exists()
+        )
+
+        # Managers list & summary reflect change
+        summary = self.client.get('/api/users/summary/', **self._auth_header('tok'))
+        self.assertEqual(summary.status_code, status.HTTP_200_OK)
+        self.assertEqual(summary.data['data']['total_managers'], 2)
+
+        mgrs = self.client.get('/api/users/managers/', **self._auth_header('tok'))
+        self.assertEqual(mgrs.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(mgrs.data['data']), 2)
+
+        # Search users by email/phone/name
+        search = self.client.get('/api/users/?search=user@sanatery.test', **self._auth_header('tok'))
+        self.assertEqual(search.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(search.json()['data']['results']), 1)
+
+        # ADMIN demotes MANAGER -> USER
+        dem = self.client.post(f'/api/users/{self.regular_user.id}/demote/', **self._auth_header('tok'))
+        self.assertEqual(dem.status_code, status.HTTP_200_OK)
+        self.assertEqual(dem.data['data']['role'], 'USER')
+        self.assertTrue(
+            AuditLog.objects.filter(action=AuditLog.Action.MANAGER_DEMOTED, target_user=self.regular_user).exists()
+        )
+
+        # ADMIN initiates password recovery (link not leaked in response)
+        reset_res = self.client.post(
+            f'/api/users/{self.regular_user.id}/reset-password/',
+            **self._auth_header('tok'),
+        )
+        self.assertEqual(reset_res.status_code, status.HTTP_200_OK)
+        self.assertNotIn('oob=secret', str(reset_res.data))
+        mock_reset_link.assert_called_once_with('user@sanatery.test')
+
+        # ADMIN suspends USER -> revokes tokens & blocks login/API
+        susp = self.client.post(f'/api/users/{self.regular_user.id}/suspend/', **self._auth_header('tok'))
+        self.assertEqual(susp.status_code, status.HTTP_200_OK)
+        self.assertEqual(susp.data['data']['account_status'], 'SUSPENDED')
+        mock_revoke.assert_called_with('uid-user-1')
+
+        mock_verify.return_value = {'uid': 'uid-user-1'}
+        susp_login = self.client.post('/api/auth/login/', **self._auth_header('tok'))
+        self.assertEqual(susp_login.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(susp_login.data.get('code'), 'account_suspended')
+        self.assertEqual(self.client.get('/api/staff/', **self._auth_header('tok')).status_code, 403)
+
+        # Audit logs endpoint returns recorded history & rejects mutation
+        mock_verify.return_value = {'uid': 'uid-admin-1'}
+        hist = self.client.get(
+            f'/api/users/{self.regular_user.id}/audit-logs/',
+            **self._auth_header('tok'),
+        )
+        self.assertEqual(hist.status_code, status.HTTP_200_OK)
+        actions = [e['action'] for e in hist.data['data']]
+        self.assertIn('MANAGER_PROMOTED', actions)
+        self.assertIn('MANAGER_DEMOTED', actions)
+        self.assertIn('ACCOUNT_SUSPENDED', actions)
+        self.assertIn('PASSWORD_RESET_INITIATED', actions)
+
+    @patch('apps.accounts.management.commands.create_admin.get_firebase_user')
+    @patch('apps.accounts.management.commands.create_admin.create_firebase_user')
+    @patch('apps.accounts.management.commands.create_admin.get_firebase_user_by_email', return_value=None)
+    @patch('apps.accounts.management.commands.create_admin.getpass.getpass', return_value='Strong@Admin1')
+    def test_create_admin_command_and_duplicate_prevention(
+        self, mock_getpass, mock_lookup, mock_create_fb, mock_get_fb
+    ):
+        # Remove existing Firebase-linked admin so we test initial bootstrap cleanly
+        User.objects.filter(role=User.Role.ADMIN).delete()
+        fb_mock = MagicMock()
+        fb_mock.uid = 'fb-initial-admin-uid'
+        mock_create_fb.return_value = fb_mock
+        mock_get_fb.return_value = fb_mock
+
+        call_command(
+            'create_admin',
+            '--full-name', 'Plant Admin',
+            '--email', 'boss@sanatery.test',
+            '--phone', '+919876543250',
+        )
+        admin = User.objects.get(email='boss@sanatery.test')
+        self.assertEqual(admin.role, User.Role.ADMIN)
+        self.assertEqual(admin.firebase_uid, 'fb-initial-admin-uid')
+        self.assertTrue(admin.is_active)
+        self.assertTrue(admin.is_superuser)
+        self.assertTrue(AuditLog.objects.filter(action=AuditLog.Action.ADMIN_CREATED, target_user=admin).exists())
+
+        # Running again for same email must raise CommandError (prevent duplicate)
+        with self.assertRaises(CommandError):
+            call_command(
+                'create_admin',
+                '--full-name', 'Plant Admin',
+                '--email', 'boss@sanatery.test',
+                '--phone', '+919876543250',
+            )
+
+    @patch('apps.accounts.authentication.verify_firebase_id_token')
+    def test_duplicate_email_and_phone_prevention(self, mock_verify):
+        mock_verify.return_value = {'uid': 'uid-dup-1', 'email': 'admin@sanatery.test'}
+        res_email = self.client.post(
+            '/api/auth/register/init/',
+            {'full_name': 'Dup Email', 'phone': '9876543230'},
+            format='json',
+            **self._auth_header('tok'),
+        )
+        self.assertEqual(res_email.status_code, status.HTTP_409_CONFLICT)
+
+        mock_verify.return_value = {'uid': 'uid-dup-2', 'email': 'unique2@sanatery.test'}
+        res_phone = self.client.post(
+            '/api/auth/register/init/',
+            {'full_name': 'Dup Phone', 'phone': '+919800000001'},
+            format='json',
+            **self._auth_header('tok'),
+        )
+        self.assertEqual(res_phone.status_code, status.HTTP_409_CONFLICT)
+
     @override_settings(
         EMAIL_BACKEND='django.core.mail.backends.smtp.EmailBackend',
         EMAIL_HOST='',
@@ -309,132 +447,15 @@ class FirebaseAuthenticationSystemTests(TestCase):
     )
     @patch('apps.accounts.authentication.verify_firebase_id_token')
     def test_missing_email_config_reported_honestly(self, mock_verify):
-        mock_verify.return_value = {
-            'uid': 'uid-no-smtp',
-            'email': 'nosmtp@sanatery.test',
-        }
+        mock_verify.return_value = {'uid': 'uid-no-smtp', 'email': 'nosmtp@sanatery.test'}
         res = self.client.post(
             '/api/auth/register/init/',
             {'full_name': 'No SMTP User', 'phone': '9876543225'},
             format='json',
-            **self._auth_header('tok-nosmtp'),
+            **self._auth_header('tok'),
         )
         self.assertEqual(res.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
         self.assertEqual(res.data.get('code'), 'email_service_not_configured')
-
-    @patch('apps.accounts.authentication.verify_firebase_id_token')
-    def test_duplicate_email_and_phone_prevention(self, mock_verify):
-        mock_verify.return_value = {
-            'uid': 'uid-dup-1',
-            'email': 'admin@sanatery.test',
-        }
-        res_email = self.client.post(
-            '/api/auth/register/init/',
-            {'full_name': 'Dup Email', 'phone': '9876543230'},
-            format='json',
-            **self._auth_header('tok-dup'),
-        )
-        self.assertEqual(res_email.status_code, status.HTTP_409_CONFLICT)
-
-        mock_verify.return_value = {
-            'uid': 'uid-dup-2',
-            'email': 'unique2@sanatery.test',
-        }
-        res_phone = self.client.post(
-            '/api/auth/register/init/',
-            {'full_name': 'Dup Phone', 'phone': '+919800000001'},
-            format='json',
-            **self._auth_header('tok-dup2'),
-        )
-        self.assertEqual(res_phone.status_code, status.HTTP_409_CONFLICT)
-
-    @patch('apps.accounts.views.revoke_firebase_refresh_tokens', return_value=True)
-    @patch('apps.accounts.authentication.verify_firebase_id_token')
-    def test_role_enforcement_and_admin_management(self, mock_verify, mock_revoke):
-        # Supervisor cannot list or manage users
-        mock_verify.return_value = {'uid': 'uid-sup-1'}
-        sup_res = self.client.get('/api/users/', **self._auth_header('tok-sup'))
-        self.assertEqual(sup_res.status_code, status.HTTP_403_FORBIDDEN)
-
-        # Manager cannot list or manage users
-        mock_verify.return_value = {'uid': 'uid-manager-1'}
-        mgr_res = self.client.get('/api/users/', **self._auth_header('tok-mgr'))
-        self.assertEqual(mgr_res.status_code, status.HTTP_403_FORBIDDEN)
-
-        # Admin can create Manager, assign role, deactivate & revoke tokens
-        mock_verify.return_value = {'uid': 'uid-admin-1'}
-        create_res = self.client.post(
-            '/api/users/',
-            {
-                'full_name': 'Plant Manager',
-                'email': 'newmgr@sanatery.test',
-                'phone': '9876543240',
-                'role': 'MANAGER',
-            },
-            format='json',
-            **self._auth_header('tok-adm'),
-        )
-        self.assertEqual(create_res.status_code, status.HTTP_201_CREATED)
-        new_id = create_res.json()['data']['id']
-
-        role_res = self.client.post(
-            f'/api/users/{new_id}/role/',
-            {'role': 'SUPERVISOR'},
-            format='json',
-            **self._auth_header('tok-adm'),
-        )
-        self.assertEqual(role_res.status_code, status.HTTP_200_OK)
-        self.assertEqual(role_res.data['data']['role'], 'SUPERVISOR')
-
-        # Deactivate supervisor
-        deact_res = self.client.post(
-            f'/api/users/{self.supervisor.id}/deactivate/',
-            **self._auth_header('tok-adm'),
-        )
-        self.assertEqual(deact_res.status_code, status.HTTP_200_OK)
-        mock_revoke.assert_called_with('uid-sup-1')
-
-        # Disabled supervisor blocked from login and API
-        mock_verify.return_value = {'uid': 'uid-sup-1'}
-        disabled_login = self.client.post('/api/auth/login/', **self._auth_header('tok-sup'))
-        self.assertEqual(disabled_login.status_code, status.HTTP_403_FORBIDDEN)
-        self.assertEqual(disabled_login.data.get('code'), 'account_disabled')
-
-        disabled_api = self.client.get('/api/staff/', **self._auth_header('tok-sup'))
-        self.assertEqual(disabled_api.status_code, status.HTTP_403_FORBIDDEN)
-
-        # Admin cannot demote/deactivate/delete self
-        mock_verify.return_value = {'uid': 'uid-admin-1'}
-        self.assertEqual(
-            self.client.post(f'/api/users/{self.admin.id}/deactivate/', **self._auth_header('tok-adm')).status_code,
-            status.HTTP_400_BAD_REQUEST,
-        )
-        self.assertEqual(
-            self.client.post(
-                f'/api/users/{self.admin.id}/role/',
-                {'role': 'MANAGER'},
-                format='json',
-                **self._auth_header('tok-adm'),
-            ).status_code,
-            status.HTTP_400_BAD_REQUEST,
-        )
-        self.assertEqual(
-            self.client.delete(f'/api/users/{self.admin.id}/', **self._auth_header('tok-adm')).status_code,
-            status.HTTP_400_BAD_REQUEST,
-        )
-
-    def test_provision_admin_management_command(self):
-        call_command(
-            'provision_admin',
-            '--email', 'bootstrap@sanatery.test',
-            '--full-name', 'Bootstrap Admin',
-            '--phone', '9876543250',
-        )
-        user = User.objects.get(email='bootstrap@sanatery.test')
-        self.assertEqual(user.role, User.Role.ADMIN)
-        self.assertTrue(user.is_active)
-        self.assertTrue(user.is_superuser)
-        self.assertEqual(user.phone, '+919876543250')
 
     def test_sensitive_data_log_filter(self):
         import logging

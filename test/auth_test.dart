@@ -96,7 +96,7 @@ void main() {
         'username': 'rajesh',
         'email': 'rajesh@sanatery.com',
         'full_name': 'Rajesh Patel',
-        'role': 'SUPERVISOR',
+        'role': 'USER',
         'phone': '+919876543210',
         'email_verified': true,
         'phone_verified': false,

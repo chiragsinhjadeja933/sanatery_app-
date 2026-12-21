@@ -1,7 +1,7 @@
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
-from .models import User
+from .models import AuditLog, User
 from .validators import (
     normalize_email,
     normalize_full_name,
@@ -35,11 +35,44 @@ class UserSerializer(serializers.ModelSerializer):
             'is_active',
             'date_joined',
             'last_login',
+            'updated_at',
         ]
         read_only_fields = fields
 
     def get_full_name(self, obj: User) -> str:
         return obj.display_name
+
+
+class AuditLogSerializer(serializers.ModelSerializer):
+    actor_email = serializers.CharField(source='actor.email', read_only=True, default='')
+    actor_name = serializers.SerializerMethodField()
+    target_email = serializers.CharField(source='target_user.email', read_only=True, default='')
+    target_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = AuditLog
+        fields = [
+            'id',
+            'action',
+            'actor',
+            'actor_email',
+            'actor_name',
+            'target_user',
+            'target_email',
+            'target_name',
+            'previous_value',
+            'new_value',
+            'ip_address',
+            'metadata',
+            'created_at',
+        ]
+        read_only_fields = fields
+
+    def get_actor_name(self, obj: AuditLog) -> str:
+        return obj.actor.display_name if obj.actor else 'System'
+
+    def get_target_name(self, obj: AuditLog) -> str:
+        return obj.target_user.display_name if obj.target_user else ''
 
 
 class RegisterInitSerializer(serializers.Serializer):
@@ -105,7 +138,7 @@ class AdminUserCreateSerializer(serializers.ModelSerializer):
     email = serializers.EmailField(max_length=254)
     phone = serializers.CharField(max_length=25, required=False, allow_blank=True, default='')
     firebase_uid = serializers.CharField(max_length=128, required=False, allow_blank=True, allow_null=True)
-    role = serializers.ChoiceField(choices=User.Role.choices, default=User.Role.MANAGER)
+    role = serializers.ChoiceField(choices=User.Role.choices, default=User.Role.USER)
 
     class Meta:
         model = User
@@ -242,14 +275,14 @@ class AdminUserUpdateSerializer(serializers.ModelSerializer):
 
         if 'account_status' in validated_data:
             status_val = validated_data['account_status']
-            if status_val == User.AccountStatus.DISABLED:
+            if status_val in (User.AccountStatus.DISABLED, User.AccountStatus.SUSPENDED):
                 validated_data['is_active'] = False
             elif status_val == User.AccountStatus.ACTIVE:
                 validated_data['is_active'] = True
         elif 'is_active' in validated_data:
             if not validated_data['is_active']:
                 validated_data['account_status'] = User.AccountStatus.DISABLED
-            elif instance.account_status == User.AccountStatus.DISABLED:
+            elif instance.account_status in (User.AccountStatus.DISABLED, User.AccountStatus.SUSPENDED):
                 validated_data['account_status'] = User.AccountStatus.ACTIVE
 
         for attr, value in validated_data.items():

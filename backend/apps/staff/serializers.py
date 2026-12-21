@@ -52,7 +52,7 @@ class StaffListSerializer(serializers.ModelSerializer):
         ]
 
 
-class SupervisorStaffListSerializer(serializers.ModelSerializer):
+class UserStaffListSerializer(serializers.ModelSerializer):
     department_name = serializers.CharField(source='department.name', read_only=True)
     shift_name = serializers.CharField(source='shift.name', read_only=True, allow_null=True)
     shift_hours = serializers.DecimalField(max_digits=5, decimal_places=2, read_only=True)
@@ -87,7 +87,7 @@ class StaffDetailSerializer(serializers.ModelSerializer):
         ]
 
 
-class SupervisorStaffDetailSerializer(serializers.ModelSerializer):
+class UserStaffDetailSerializer(serializers.ModelSerializer):
     department_detail = DepartmentSerializer(source='department', read_only=True)
     shift_detail = ShiftSerializer(source='shift', read_only=True)
     shift_hours = serializers.DecimalField(max_digits=5, decimal_places=2, read_only=True)

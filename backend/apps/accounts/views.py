@@ -2,6 +2,7 @@ import logging
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
@@ -9,6 +10,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.core.permissions import IsAdminRole
+from .audit_service import record_audit_log
 from .authentication import (
     FirebaseAuthentication,
     PendingOrActiveFirebaseAuthentication,
@@ -17,11 +19,12 @@ from .authentication import (
 from .firebase_service import (
     FirebaseNotConfiguredError,
     FirebaseServiceError,
+    generate_password_reset_link,
     get_firebase_user,
     revoke_firebase_refresh_tokens,
     sync_firebase_email_verified,
 )
-from .models import User
+from .models import AuditLog, User
 from .otp_service import (
     EmailDeliveryFailedError,
     EmailDeliveryNotConfiguredError,
@@ -36,6 +39,7 @@ from .otp_service import (
 from .serializers import (
     AdminUserCreateSerializer,
     AdminUserUpdateSerializer,
+    AuditLogSerializer,
     EmailOTPVerifySerializer,
     PhoneSyncSerializer,
     RegisterInitSerializer,
@@ -98,7 +102,10 @@ class RegisterInitView(APIView):
     POST /api/auth/register/init/
     Initializes or resumes a pending user profile linked to the verified Firebase UID
     and sends a 6-digit email verification OTP via Django email backend.
-    Role is strictly forced to SUPERVISOR for public registration.
+
+    CRITICAL BUSINESS RULE:
+    - Public registration ALWAYS assigns role = USER.
+    - Any client-supplied role (ADMIN, MANAGER, SUPERVISOR, etc.) is explicitly rejected.
     """
 
     authentication_classes = [RegistrationInitFirebaseAuthentication]
@@ -113,6 +120,17 @@ class RegisterInitView(APIView):
                 status.HTTP_401_UNAUTHORIZED,
                 code='authentication_required',
             )
+
+        # Explicitly reject any client-supplied role during public registration
+        if 'role' in request.data:
+            supplied_role = str(request.data.get('role') or '').strip().upper()
+            if supplied_role and supplied_role != User.Role.USER:
+                return _error(
+                    'Role cannot be assigned during public registration. All new accounts receive the User role.',
+                    status.HTTP_400_BAD_REQUEST,
+                    code='role_assignment_not_allowed',
+                    errors={'role': ['Public registration always assigns the USER role.']},
+                )
 
         firebase_uid = claims['uid']
         token_email_raw = claims.get('email') or ''
@@ -144,9 +162,14 @@ class RegisterInitView(APIView):
                 code='email_mismatch',
             )
 
-        # Reject duplicate email/phone owned by a different user
         existing_by_uid = User.objects.filter(firebase_uid=firebase_uid).first()
         if existing_by_uid is not None:
+            if existing_by_uid.account_status == User.AccountStatus.SUSPENDED:
+                return _error(
+                    'Your account has been suspended. Please contact your administrator.',
+                    status.HTTP_403_FORBIDDEN,
+                    code='account_suspended',
+                )
             if existing_by_uid.account_status == User.AccountStatus.DISABLED:
                 return _error(
                     'This account has been disabled. Please contact your administrator.',
@@ -179,6 +202,7 @@ class RegisterInitView(APIView):
             )
 
         first_name, last_name = split_full_name(full_name)
+        ip_addr = _client_ip(request)
 
         try:
             with transaction.atomic():
@@ -191,8 +215,8 @@ class RegisterInitView(APIView):
                         first_name=first_name,
                         last_name=last_name,
                         phone=phone,
-                        # Public registration NEVER allows choosing ADMIN/MANAGER
-                        role=User.Role.SUPERVISOR,
+                        # Public registration ALWAYS receives USER role
+                        role=User.Role.USER,
                         email_verified=False,
                         phone_verified=False,
                         account_status=User.AccountStatus.PENDING_VERIFICATION,
@@ -200,6 +224,13 @@ class RegisterInitView(APIView):
                     )
                     user.set_unusable_password()
                     user.save()
+                    record_audit_log(
+                        action=AuditLog.Action.USER_REGISTERED,
+                        actor=user,
+                        target_user=user,
+                        new_value={'role': User.Role.USER, 'account_status': user.account_status},
+                        ip_address=ip_addr,
+                    )
                 else:
                     user = existing_by_uid
                     user.full_name = full_name
@@ -216,7 +247,6 @@ class RegisterInitView(APIView):
                 code='duplicate_account',
             )
 
-        # Dispatch email OTP if email is not yet verified
         otp_sent = False
         otp_meta: dict = {}
         otp_message = 'Registration initialized. Please verify your email address.'
@@ -224,7 +254,7 @@ class RegisterInitView(APIView):
 
         if not user.email_verified:
             try:
-                otp_meta = issue_email_otp(user, ip_address=_client_ip(request))
+                otp_meta = issue_email_otp(user, ip_address=ip_addr)
                 otp_sent = True
                 otp_message = 'Registration initialized. A 6-digit verification code has been sent to your email.'
             except EmailDeliveryNotConfiguredError as exc:
@@ -356,6 +386,17 @@ class EmailOTPVerifyView(APIView):
                 firebase_synced = False
 
         activated = _activate_if_fully_verified(user)
+        if activated:
+            record_audit_log(
+                action=AuditLog.Action.ACCOUNT_ACTIVATED,
+                actor=user,
+                target_user=user,
+                previous_value={'account_status': User.AccountStatus.PENDING_VERIFICATION},
+                new_value={'account_status': User.AccountStatus.ACTIVE},
+                ip_address=_client_ip(request),
+                metadata={'reason': 'verification_completed'},
+            )
+
         message = (
             'Email verified and your account is now active.'
             if activated
@@ -374,12 +415,7 @@ class EmailOTPVerifyView(APIView):
 
 
 class PhoneSyncView(APIView):
-    """
-    POST /api/auth/phone/sync/
-    Validates that the authenticated Firebase identity actually has a verified phone number
-    linked to the SAME Firebase UID, then updates PostgreSQL and activates the account if
-    email verification is also complete.
-    """
+    """POST /api/auth/phone/sync/"""
 
     authentication_classes = [PendingOrActiveFirebaseAuthentication]
     permission_classes = [permissions.IsAuthenticated]
@@ -390,7 +426,6 @@ class PhoneSyncView(APIView):
         claims = getattr(request, 'firebase_claims', {}) or {}
         verified_phone = claims.get('phone_number') or ''
 
-        # Cross-check with Firebase Admin SDK user record if token hasn't refreshed yet
         if not verified_phone and user.firebase_uid:
             try:
                 fb_user = get_firebase_user(user.firebase_uid)
@@ -441,6 +476,17 @@ class PhoneSyncView(APIView):
             )
 
         activated = _activate_if_fully_verified(user)
+        if activated:
+            record_audit_log(
+                action=AuditLog.Action.ACCOUNT_ACTIVATED,
+                actor=user,
+                target_user=user,
+                previous_value={'account_status': User.AccountStatus.PENDING_VERIFICATION},
+                new_value={'account_status': User.AccountStatus.ACTIVE},
+                ip_address=_client_ip(request),
+                metadata={'reason': 'verification_completed'},
+            )
+
         message = (
             'Phone number verified and your account is now active.'
             if activated
@@ -458,11 +504,7 @@ class PhoneSyncView(APIView):
 
 
 class AuthStatusView(APIView):
-    """
-    GET /api/auth/status/
-    Returns verification & account lifecycle status for a Firebase-authenticated user.
-    Never grants ERP data access.
-    """
+    """GET /api/auth/status/"""
 
     authentication_classes = [RegistrationInitFirebaseAuthentication]
     permission_classes = [permissions.AllowAny]
@@ -503,12 +545,7 @@ class AuthStatusView(APIView):
 
 
 class FirebaseLoginView(APIView):
-    """
-    POST /api/auth/login/
-    Validates a Firebase ID token against Django/PostgreSQL account state,
-    verifies email/phone completion and active status, updates last_login,
-    and returns the authenticated user profile.
-    """
+    """POST /api/auth/login/"""
 
     authentication_classes = [RegistrationInitFirebaseAuthentication]
     permission_classes = [permissions.AllowAny]
@@ -529,6 +566,13 @@ class FirebaseLoginView(APIView):
                 'No application profile was found for this account. Please complete registration.',
                 status.HTTP_404_NOT_FOUND,
                 code='profile_not_found',
+            )
+
+        if user.account_status == User.AccountStatus.SUSPENDED:
+            return _error(
+                'Your account has been suspended. Please contact your administrator.',
+                status.HTTP_403_FORBIDDEN,
+                code='account_suspended',
             )
 
         if user.account_status == User.AccountStatus.DISABLED or (
@@ -567,10 +611,7 @@ class FirebaseLoginView(APIView):
 
 
 class LogoutView(APIView):
-    """
-    POST /api/auth/logout/
-    Revokes Firebase refresh tokens for the signed-in user when Admin SDK is configured.
-    """
+    """POST /api/auth/logout/"""
 
     authentication_classes = [PendingOrActiveFirebaseAuthentication]
     permission_classes = [permissions.IsAuthenticated]
@@ -588,10 +629,7 @@ class LogoutView(APIView):
 
 
 class CurrentUserView(APIView):
-    """
-    GET /api/auth/me/ or /api/me/ - returns the authenticated active user's profile.
-    PATCH /api/auth/me/ - updates only safe self-editable fields (full_name).
-    """
+    """GET/PATCH /api/auth/me/"""
 
     authentication_classes = [FirebaseAuthentication]
     permission_classes = [permissions.IsAuthenticated]
@@ -611,17 +649,26 @@ class CurrentUserView(APIView):
         full_name = serializer.validated_data['full_name']
         first_name, last_name = split_full_name(full_name)
         user: User = request.user
+        previous_name = user.display_name
         user.full_name = full_name
         user.first_name = first_name
         user.last_name = last_name
         user.save(update_fields=['full_name', 'first_name', 'last_name', 'updated_at'])
+        record_audit_log(
+            action=AuditLog.Action.USER_UPDATED,
+            actor=user,
+            target_user=user,
+            previous_value={'full_name': previous_name},
+            new_value={'full_name': full_name},
+            ip_address=_client_ip(request),
+        )
         return _success('Profile updated successfully.', data=UserSerializer(user).data)
 
 
 class UserViewSet(viewsets.ModelViewSet):
     """
-    Admin-only User & Role Management ViewSet.
-    Only active ADMIN users can list, create, update, assign roles, or activate/deactivate accounts.
+    Admin-only User, Manager, Role, Account Status, and Audit Log Management ViewSet.
+    Only active ADMIN users may access any endpoint here.
     """
 
     queryset = User.objects.all().order_by('-date_joined')
@@ -634,6 +681,72 @@ class UserViewSet(viewsets.ModelViewSet):
             return AdminUserUpdateSerializer
         return UserSerializer
 
+    def get_queryset(self):
+        qs = super().get_queryset()
+        search = self.request.query_params.get('search', '').strip()
+        if search:
+            qs = qs.filter(
+                Q(full_name__icontains=search)
+                | Q(first_name__icontains=search)
+                | Q(last_name__icontains=search)
+                | Q(email__icontains=search)
+                | Q(phone__icontains=search)
+                | Q(username__icontains=search)
+            )
+
+        role = self.request.query_params.get('role', '').strip().upper()
+        if role in dict(User.Role.choices):
+            qs = qs.filter(role=role)
+
+        account_status = self.request.query_params.get('account_status', '').strip().upper()
+        if account_status in dict(User.AccountStatus.choices):
+            qs = qs.filter(account_status=account_status)
+
+        return qs
+
+    def perform_create(self, serializer):
+        user = serializer.save()
+        record_audit_log(
+            action=AuditLog.Action.USER_CREATED,
+            actor=self.request.user,
+            target_user=user,
+            new_value={'role': user.role, 'account_status': user.account_status, 'email': user.email},
+            ip_address=_client_ip(self.request),
+        )
+
+    def perform_update(self, serializer):
+        instance = self.get_object()
+        prev = {
+            'role': instance.role,
+            'account_status': instance.account_status,
+            'full_name': instance.display_name,
+        }
+        user = serializer.save()
+        new = {
+            'role': user.role,
+            'account_status': user.account_status,
+            'full_name': user.display_name,
+        }
+        if prev['role'] != new['role']:
+            action_name = (
+                AuditLog.Action.MANAGER_PROMOTED
+                if prev['role'] == User.Role.USER and new['role'] == User.Role.MANAGER
+                else AuditLog.Action.MANAGER_DEMOTED
+                if prev['role'] == User.Role.MANAGER and new['role'] == User.Role.USER
+                else AuditLog.Action.ROLE_CHANGED
+            )
+        else:
+            action_name = AuditLog.Action.USER_UPDATED
+
+        record_audit_log(
+            action=action_name,
+            actor=self.request.user,
+            target_user=user,
+            previous_value=prev,
+            new_value=new,
+            ip_address=_client_ip(self.request),
+        )
+
     def destroy(self, request, *args, **kwargs):
         target = self.get_object()
         if target.pk == request.user.pk:
@@ -644,14 +757,147 @@ class UserViewSet(viewsets.ModelViewSet):
             )
         return super().destroy(request, *args, **kwargs)
 
+    @action(detail=False, methods=['get'], permission_classes=[IsAdminRole])
+    def summary(self, request):
+        qs = User.objects.all()
+        return _success(
+            'User statistics retrieved.',
+            data={
+                'total_users': qs.filter(role=User.Role.USER).count(),
+                'total_managers': qs.filter(role=User.Role.MANAGER).count(),
+                'total_admins': qs.filter(role=User.Role.ADMIN).count(),
+                'total_accounts': qs.count(),
+                'active_accounts': qs.filter(account_status=User.AccountStatus.ACTIVE, is_active=True).count(),
+                'suspended_accounts': qs.filter(account_status=User.AccountStatus.SUSPENDED).count(),
+                'disabled_accounts': qs.filter(account_status=User.AccountStatus.DISABLED).count(),
+                'pending_accounts': qs.filter(account_status=User.AccountStatus.PENDING_VERIFICATION).count(),
+            },
+        )
+
+    @action(detail=False, methods=['get'], permission_classes=[IsAdminRole])
+    def managers(self, request):
+        qs = self.get_queryset().filter(role=User.Role.MANAGER)
+        serializer = UserSerializer(qs, many=True)
+        return _success('Managers retrieved.', data=serializer.data)
+
+    @action(detail=False, methods=['get'], url_path='audit-logs', permission_classes=[IsAdminRole])
+    def audit_logs(self, request):
+        qs = AuditLog.objects.select_related('actor', 'target_user').all()
+        action_filter = request.query_params.get('action', '').strip().upper()
+        if action_filter:
+            qs = qs.filter(action=action_filter)
+        page = self.paginate_queryset(qs)
+        if page is not None:
+            serializer = AuditLogSerializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
+        return _success('Audit logs retrieved.', data=AuditLogSerializer(qs[:100], many=True).data)
+
+    @action(detail=True, methods=['get'], url_path='audit-logs', permission_classes=[IsAdminRole])
+    def user_audit_logs(self, request, pk=None):
+        user = self.get_object()
+        qs = AuditLog.objects.select_related('actor', 'target_user').filter(target_user=user)
+        return _success('User audit history retrieved.', data=AuditLogSerializer(qs[:100], many=True).data)
+
+    @action(detail=True, methods=['post'], permission_classes=[IsAdminRole])
+    def promote(self, request, pk=None):
+        """Promotes an existing USER to MANAGER."""
+        user = self.get_object()
+        if user.role == User.Role.ADMIN:
+            return _error('Cannot promote an Admin account to Manager.', status.HTTP_400_BAD_REQUEST)
+        if user.role == User.Role.MANAGER:
+            return _success('User is already a Manager.', data=UserSerializer(user).data)
+
+        prev_role = user.role
+        user.role = User.Role.MANAGER
+        user.save(update_fields=['role', 'updated_at'])
+        record_audit_log(
+            action=AuditLog.Action.MANAGER_PROMOTED,
+            actor=request.user,
+            target_user=user,
+            previous_value={'role': prev_role},
+            new_value={'role': user.role},
+            ip_address=_client_ip(request),
+        )
+        return _success(
+            f'{user.display_name} has been promoted to Manager.',
+            data=UserSerializer(user).data,
+        )
+
+    @action(detail=True, methods=['post'], permission_classes=[IsAdminRole])
+    def demote(self, request, pk=None):
+        """Demotes an existing MANAGER to USER."""
+        user = self.get_object()
+        if user.role == User.Role.ADMIN:
+            return _error('Cannot demote an Admin account using this action.', status.HTTP_400_BAD_REQUEST)
+        if user.role == User.Role.USER:
+            return _success('Account is already a standard User.', data=UserSerializer(user).data)
+
+        prev_role = user.role
+        user.role = User.Role.USER
+        user.save(update_fields=['role', 'updated_at'])
+        record_audit_log(
+            action=AuditLog.Action.MANAGER_DEMOTED,
+            actor=request.user,
+            target_user=user,
+            previous_value={'role': prev_role},
+            new_value={'role': user.role},
+            ip_address=_client_ip(request),
+        )
+        return _success(
+            f'{user.display_name} has been demoted to User.',
+            data=UserSerializer(user).data,
+        )
+
     @action(detail=True, methods=['post'], permission_classes=[IsAdminRole])
     def activate(self, request, pk=None):
         user = self.get_object()
+        prev_status = user.account_status
         user.account_status = User.AccountStatus.ACTIVE
         user.is_active = True
         user.save(update_fields=['account_status', 'is_active', 'updated_at'])
+        record_audit_log(
+            action=AuditLog.Action.ACCOUNT_ACTIVATED,
+            actor=request.user,
+            target_user=user,
+            previous_value={'account_status': prev_status},
+            new_value={'account_status': user.account_status},
+            ip_address=_client_ip(request),
+        )
         return _success(
             f'{user.display_name} has been activated.',
+            data=UserSerializer(user).data,
+        )
+
+    @action(detail=True, methods=['post'], permission_classes=[IsAdminRole])
+    def suspend(self, request, pk=None):
+        user = self.get_object()
+        if user.pk == request.user.pk:
+            return _error(
+                'You cannot suspend your own administrator account.',
+                status.HTTP_400_BAD_REQUEST,
+                code='cannot_suspend_self',
+            )
+        prev_status = user.account_status
+        user.account_status = User.AccountStatus.SUSPENDED
+        user.is_active = False
+        user.save(update_fields=['account_status', 'is_active', 'updated_at'])
+
+        if user.firebase_uid:
+            try:
+                revoke_firebase_refresh_tokens(user.firebase_uid)
+            except (FirebaseNotConfiguredError, FirebaseServiceError):
+                pass
+
+        record_audit_log(
+            action=AuditLog.Action.ACCOUNT_SUSPENDED,
+            actor=request.user,
+            target_user=user,
+            previous_value={'account_status': prev_status},
+            new_value={'account_status': user.account_status},
+            ip_address=_client_ip(request),
+        )
+        return _success(
+            f'{user.display_name} has been suspended.',
             data=UserSerializer(user).data,
         )
 
@@ -664,6 +910,7 @@ class UserViewSet(viewsets.ModelViewSet):
                 status.HTTP_400_BAD_REQUEST,
                 code='cannot_deactivate_self',
             )
+        prev_status = user.account_status
         user.account_status = User.AccountStatus.DISABLED
         user.is_active = False
         user.save(update_fields=['account_status', 'is_active', 'updated_at'])
@@ -674,6 +921,14 @@ class UserViewSet(viewsets.ModelViewSet):
             except (FirebaseNotConfiguredError, FirebaseServiceError):
                 pass
 
+        record_audit_log(
+            action=AuditLog.Action.ACCOUNT_DEACTIVATED,
+            actor=request.user,
+            target_user=user,
+            previous_value={'account_status': prev_status},
+            new_value={'account_status': user.account_status},
+            ip_address=_client_ip(request),
+        )
         return _success(
             f'{user.display_name} has been deactivated.',
             data=UserSerializer(user).data,
@@ -694,9 +949,55 @@ class UserViewSet(viewsets.ModelViewSet):
                 code='cannot_demote_self',
             )
 
+        prev_role = user.role
+        if prev_role == new_role:
+            return _success(f'User already has the {user.get_role_display()} role.', data=UserSerializer(user).data)
+
         user.role = new_role
         user.save(update_fields=['role', 'updated_at'])
+
+        action_name = (
+            AuditLog.Action.MANAGER_PROMOTED
+            if prev_role == User.Role.USER and new_role == User.Role.MANAGER
+            else AuditLog.Action.MANAGER_DEMOTED
+            if prev_role == User.Role.MANAGER and new_role == User.Role.USER
+            else AuditLog.Action.ROLE_CHANGED
+        )
+        record_audit_log(
+            action=action_name,
+            actor=request.user,
+            target_user=user,
+            previous_value={'role': prev_role},
+            new_value={'role': new_role},
+            ip_address=_client_ip(request),
+        )
         return _success(
             f'Role updated to {user.get_role_display()}.',
             data=UserSerializer(user).data,
+        )
+
+    @action(detail=True, methods=['post'], url_path='reset-password', permission_classes=[IsAdminRole])
+    def reset_password(self, request, pk=None):
+        """Initiates Firebase password recovery for a user (never logs tokens or reset links)."""
+        user = self.get_object()
+        if not user.email:
+            return _error('This account does not have an email address.', status.HTTP_400_BAD_REQUEST)
+
+        try:
+            generate_password_reset_link(user.email)
+        except FirebaseNotConfiguredError as exc:
+            return _error(str(exc), status.HTTP_503_SERVICE_UNAVAILABLE, code='firebase_not_configured')
+        except FirebaseServiceError as exc:
+            return _error(str(exc), status.HTTP_503_SERVICE_UNAVAILABLE, code='firebase_unavailable')
+
+        record_audit_log(
+            action=AuditLog.Action.PASSWORD_RESET_INITIATED,
+            actor=request.user,
+            target_user=user,
+            ip_address=_client_ip(request),
+            metadata={'email': user.email},
+        )
+        return _success(
+            f'Password recovery initiated for {user.email}. The user can also reset their password from the Sign In screen.',
+            data={'email': user.email},
         )

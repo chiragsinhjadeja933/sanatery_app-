@@ -1,14 +1,57 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
-from .models import User
+from .models import EmailOTP, User
+
 
 @admin.register(User)
 class UserAdmin(BaseUserAdmin):
-    list_display = ('username', 'email', 'role', 'phone', 'is_active', 'is_staff')
-    list_filter = ('role', 'is_active', 'is_staff')
+    list_display = (
+        'full_name',
+        'email',
+        'phone',
+        'role',
+        'email_verified',
+        'phone_verified',
+        'account_status',
+        'is_active',
+        'date_joined',
+    )
+    list_filter = ('role', 'account_status', 'email_verified', 'phone_verified', 'is_active')
+    search_fields = ('username', 'email', 'full_name', 'phone', 'firebase_uid')
+    readonly_fields = ('firebase_uid', 'email_verified_at', 'phone_verified_at', 'date_joined', 'updated_at')
     fieldsets = BaseUserAdmin.fieldsets + (
-        ('Factory Role & Info', {'fields': ('role', 'phone')}),
+        (
+            'Factory Role & Firebase Identity',
+            {
+                'fields': (
+                    'full_name',
+                    'role',
+                    'phone',
+                    'firebase_uid',
+                    'account_status',
+                    'email_verified',
+                    'email_verified_at',
+                    'phone_verified',
+                    'phone_verified_at',
+                    'updated_at',
+                )
+            },
+        ),
     )
     add_fieldsets = BaseUserAdmin.add_fieldsets + (
-        ('Factory Role & Info', {'fields': ('role', 'phone')}),
+        (
+            'Factory Role & Info',
+            {'fields': ('full_name', 'role', 'phone', 'account_status')},
+        ),
     )
+
+
+@admin.register(EmailOTP)
+class EmailOTPAdmin(admin.ModelAdmin):
+    list_display = ('user', 'email', 'created_at', 'expires_at', 'attempts', 'is_used', 'is_invalidated')
+    list_filter = ('is_used', 'is_invalidated')
+    search_fields = ('email', 'user__username', 'user__full_name')
+    readonly_fields = ('user', 'email', 'otp_hash', 'salt', 'created_at', 'expires_at', 'attempts', 'ip_address')
+
+    def has_add_permission(self, request):
+        return False

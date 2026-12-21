@@ -30,19 +30,36 @@ class ApiClient {
     _dio.options.baseUrl = baseUrl.endsWith('/') ? baseUrl : '$baseUrl/';
   }
 
+  Options _buildOptions({String? overrideToken, bool skipAuthRefresh = false}) {
+    final headers = <String, dynamic>{};
+    if (overrideToken != null && overrideToken.isNotEmpty) {
+      headers['Authorization'] = 'Bearer $overrideToken';
+    }
+    return Options(
+      headers: headers.isEmpty ? null : headers,
+      extra: {'_skipAuthRefresh': skipAuthRefresh},
+    );
+  }
+
   Future<ApiResponse<T>> get<T>(
     String path, {
     Map<String, dynamic>? queryParameters,
     T Function(dynamic)? fromJson,
+    String? overrideToken,
+    bool skipAuthRefresh = false,
   }) async {
     await updateBaseUrl();
     try {
-      final response = await _dio.get(path, queryParameters: queryParameters);
+      final response = await _dio.get(
+        path,
+        queryParameters: queryParameters,
+        options: _buildOptions(overrideToken: overrideToken, skipAuthRefresh: skipAuthRefresh),
+      );
       return _processResponse<T>(response, fromJson);
     } on DioException catch (e) {
       return _processDioError<T>(e);
-    } catch (e) {
-      return ApiResponse.error('Unexpected error occurred: $e');
+    } catch (_) {
+      return ApiResponse.error('An unexpected error occurred. Please try again.');
     }
   }
 
@@ -51,15 +68,22 @@ class ApiClient {
     dynamic data,
     Map<String, dynamic>? queryParameters,
     T Function(dynamic)? fromJson,
+    String? overrideToken,
+    bool skipAuthRefresh = false,
   }) async {
     await updateBaseUrl();
     try {
-      final response = await _dio.post(path, data: data, queryParameters: queryParameters);
+      final response = await _dio.post(
+        path,
+        data: data,
+        queryParameters: queryParameters,
+        options: _buildOptions(overrideToken: overrideToken, skipAuthRefresh: skipAuthRefresh),
+      );
       return _processResponse<T>(response, fromJson);
     } on DioException catch (e) {
       return _processDioError<T>(e);
-    } catch (e) {
-      return ApiResponse.error('Unexpected error occurred: $e');
+    } catch (_) {
+      return ApiResponse.error('An unexpected error occurred. Please try again.');
     }
   }
 
@@ -68,15 +92,21 @@ class ApiClient {
     dynamic data,
     Map<String, dynamic>? queryParameters,
     T Function(dynamic)? fromJson,
+    String? overrideToken,
   }) async {
     await updateBaseUrl();
     try {
-      final response = await _dio.put(path, data: data, queryParameters: queryParameters);
+      final response = await _dio.put(
+        path,
+        data: data,
+        queryParameters: queryParameters,
+        options: _buildOptions(overrideToken: overrideToken),
+      );
       return _processResponse<T>(response, fromJson);
     } on DioException catch (e) {
       return _processDioError<T>(e);
-    } catch (e) {
-      return ApiResponse.error('Unexpected error occurred: $e');
+    } catch (_) {
+      return ApiResponse.error('An unexpected error occurred. Please try again.');
     }
   }
 
@@ -85,15 +115,21 @@ class ApiClient {
     dynamic data,
     Map<String, dynamic>? queryParameters,
     T Function(dynamic)? fromJson,
+    String? overrideToken,
   }) async {
     await updateBaseUrl();
     try {
-      final response = await _dio.patch(path, data: data, queryParameters: queryParameters);
+      final response = await _dio.patch(
+        path,
+        data: data,
+        queryParameters: queryParameters,
+        options: _buildOptions(overrideToken: overrideToken),
+      );
       return _processResponse<T>(response, fromJson);
     } on DioException catch (e) {
       return _processDioError<T>(e);
-    } catch (e) {
-      return ApiResponse.error('Unexpected error occurred: $e');
+    } catch (_) {
+      return ApiResponse.error('An unexpected error occurred. Please try again.');
     }
   }
 
@@ -101,15 +137,20 @@ class ApiClient {
     String path, {
     Map<String, dynamic>? queryParameters,
     T Function(dynamic)? fromJson,
+    String? overrideToken,
   }) async {
     await updateBaseUrl();
     try {
-      final response = await _dio.delete(path, queryParameters: queryParameters);
+      final response = await _dio.delete(
+        path,
+        queryParameters: queryParameters,
+        options: _buildOptions(overrideToken: overrideToken),
+      );
       return _processResponse<T>(response, fromJson);
     } on DioException catch (e) {
       return _processDioError<T>(e);
-    } catch (e) {
-      return ApiResponse.error('Unexpected error occurred: $e');
+    } catch (_) {
+      return ApiResponse.error('An unexpected error occurred. Please try again.');
     }
   }
 
@@ -118,67 +159,71 @@ class ApiClient {
     T Function(dynamic)? fromJson,
   ) {
     final dynamic data = response.data;
+    final code = response.statusCode;
+
     if (data is Map<String, dynamic>) {
-      // If backend returned StandardJSONRenderer wrapper {success, message, data}
       if (data.containsKey('success') || data.containsKey('data')) {
-        return ApiResponse.fromJson(data, fromJson);
+        return ApiResponse.fromJson(data, fromJson, statusCode: code);
       }
-      // If direct payload
       return ApiResponse.success(
         fromJson != null ? fromJson(data) : data as T,
+        statusCode: code,
       );
     } else if (data is List) {
       return ApiResponse.success(
         fromJson != null ? fromJson(data) : data as T,
+        statusCode: code,
       );
     }
-    return ApiResponse.success(data as T);
+    return ApiResponse.success(data as T, statusCode: code);
   }
 
   ApiResponse<T> _processDioError<T>(DioException e) {
-    String errorMsg = 'Network request failed';
+    final statusCode = e.response?.statusCode;
+    String errorMsg = 'Unable to complete the request. Please try again.';
+    String? errorCode;
     dynamic errorDetails;
+    dynamic rawDataField;
 
     if (e.response != null && e.response?.data != null) {
       final data = e.response!.data;
       if (data is Map<String, dynamic>) {
-        if (data['message'] != null) {
+        errorCode = data['code'] as String?;
+        rawDataField = data['data'];
+        if (data['message'] != null && data['message'].toString().trim().isNotEmpty) {
           errorMsg = data['message'].toString();
-        } else if (data['detail'] != null) {
+        } else if (data['detail'] != null && data['detail'].toString().trim().isNotEmpty) {
           errorMsg = data['detail'].toString();
         }
         errorDetails = data['errors'] ?? data;
-      } else if (data is String) {
-        if (data.contains('<!DOCTYPE html>') || data.contains('<html')) {
-          final statusCode = e.response?.statusCode;
-          if (statusCode == 404) {
-            errorMsg = 'API endpoint not found (404). Please check backend routes.';
-          } else if (statusCode == 500) {
-            errorMsg = 'Internal server error (500). Check Django logs.';
-          } else {
-            errorMsg = 'Server responded with status $statusCode.';
-          }
-        } else {
-          errorMsg = data;
-        }
-      } else {
-        errorMsg = data.toString();
+      } else if (statusCode == 404) {
+        errorMsg = 'The requested service endpoint was not found.';
+      } else if (statusCode == 500) {
+        errorMsg = 'Server encountered an unexpected error. Please try again later.';
+      } else if (statusCode == 503) {
+        errorMsg = 'Service is temporarily unavailable. Please try again later.';
       }
     } else {
       switch (e.type) {
         case DioExceptionType.connectionTimeout:
         case DioExceptionType.sendTimeout:
         case DioExceptionType.receiveTimeout:
-          errorMsg = 'Connection timed out. Check your server status or network.';
+          errorMsg = 'Connection timed out. Please check your network and server status.';
           break;
         case DioExceptionType.connectionError:
-          errorMsg = 'Cannot connect to server. Ensure Django backend is running at the configured URL.';
+          errorMsg = 'Cannot reach the server. Verify the backend is running and accessible.';
           break;
         default:
-          errorMsg = e.message ?? 'An unexpected network error occurred';
+          errorMsg = 'Network error occurred. Please check your internet connection.';
       }
     }
 
-    return ApiResponse.error(errorMsg, errors: errorDetails);
+    return ApiResponse.error(
+      errorMsg,
+      errors: errorDetails,
+      statusCode: statusCode,
+      code: errorCode,
+      data: rawDataField is T ? rawDataField : null,
+    );
   }
 }

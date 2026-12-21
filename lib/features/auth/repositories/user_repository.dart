@@ -7,9 +7,7 @@ class UserRepository {
   final ApiClient _apiClient = ApiClient();
 
   Future<ApiResponse<List<UserModel>>> getUsers() async {
-    final response = await _apiClient.get<dynamic>(
-      ApiEndpoints.users,
-    );
+    final response = await _apiClient.get<dynamic>(ApiEndpoints.users);
 
     if (response.success && response.data != null) {
       List<dynamic> listData = [];
@@ -29,26 +27,55 @@ class UserRepository {
   }
 
   Future<ApiResponse<UserModel>> createUser({
-    required String username,
-    required String password,
+    required String fullName,
+    required String email,
     required String role,
-    required String firstName,
-    required String lastName,
-    required String phone,
-    String? email,
+    String phone = '',
+    String? firebaseUid,
   }) async {
     final response = await _apiClient.post<Map<String, dynamic>>(
       ApiEndpoints.users,
       data: {
-        'username': username,
-        'password': password,
+        'full_name': fullName,
+        'email': email.trim().toLowerCase(),
         'role': role,
-        'first_name': firstName,
-        'last_name': lastName,
-        'phone': phone,
-        'email': email ?? '',
+        'phone': phone.trim(),
+        if (firebaseUid != null && firebaseUid.trim().isNotEmpty)
+          'firebase_uid': firebaseUid.trim(),
         'is_active': true,
       },
+      fromJson: (json) => json as Map<String, dynamic>,
+    );
+
+    if (response.success && response.data != null) {
+      return ApiResponse.success(UserModel.fromJson(response.data!));
+    }
+    return ApiResponse.error(response.message, errors: response.errors);
+  }
+
+  Future<ApiResponse<UserModel>> updateUserRole({
+    required int id,
+    required String role,
+  }) async {
+    final response = await _apiClient.post<Map<String, dynamic>>(
+      ApiEndpoints.updateUserRole(id),
+      data: {'role': role},
+      fromJson: (json) => json as Map<String, dynamic>,
+    );
+
+    if (response.success && response.data != null) {
+      return ApiResponse.success(UserModel.fromJson(response.data!));
+    }
+    return ApiResponse.error(response.message, errors: response.errors);
+  }
+
+  Future<ApiResponse<UserModel>> setUserActive({
+    required int id,
+    required bool active,
+  }) async {
+    final response = await _apiClient.post<Map<String, dynamic>>(
+      active ? ApiEndpoints.activateUser(id) : ApiEndpoints.deactivateUser(id),
+      fromJson: (json) => json as Map<String, dynamic>,
     );
 
     if (response.success && response.data != null) {
@@ -62,8 +89,9 @@ class UserRepository {
     required Map<String, dynamic> data,
   }) async {
     final response = await _apiClient.patch<Map<String, dynamic>>(
-      '${ApiEndpoints.users}$id/',
+      ApiEndpoints.userDetail(id),
       data: data,
+      fromJson: (json) => json as Map<String, dynamic>,
     );
 
     if (response.success && response.data != null) {
@@ -73,7 +101,6 @@ class UserRepository {
   }
 
   Future<ApiResponse<void>> deleteUser(int id) async {
-    final response = await _apiClient.delete('${ApiEndpoints.users}$id/');
-    return response;
+    return _apiClient.delete(ApiEndpoints.userDetail(id));
   }
 }

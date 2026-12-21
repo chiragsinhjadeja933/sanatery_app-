@@ -1,58 +1,51 @@
 import 'dart:convert';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../constants/api_endpoints.dart';
 
+/// Stores sensitive authentication tokens and cached profile metadata in
+/// platform-encrypted secure storage, while keeping non-sensitive server URL
+/// preferences in SharedPreferences. Never stores passwords.
 class TokenStorage {
-  static const String _keyAccessToken = 'access_token';
-  static const String _keyRefreshToken = 'refresh_token';
+  static const String _keyIdToken = 'firebase_id_token';
   static const String _keyUserData = 'user_data';
   static const String _keyBaseUrl = 'custom_base_url';
 
-  // Tokens
-  static Future<void> saveTokens({
-    required String accessToken,
-    required String refreshToken,
-  }) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_keyAccessToken, accessToken);
-    await prefs.setString(_keyRefreshToken, refreshToken);
+  static const FlutterSecureStorage _secureStorage = FlutterSecureStorage();
+
+  // Firebase ID Token (secure encrypted storage)
+  static Future<void> saveIdToken(String idToken) async {
+    await _secureStorage.write(key: _keyIdToken, value: idToken);
   }
 
-  static Future<String?> getAccessToken() async {
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getString(_keyAccessToken);
-  }
-
-  static Future<String?> getRefreshToken() async {
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getString(_keyRefreshToken);
+  static Future<String?> getIdToken() async {
+    return _secureStorage.read(key: _keyIdToken);
   }
 
   static Future<bool> hasToken() async {
-    final token = await getAccessToken();
+    final token = await getIdToken();
     return token != null && token.isNotEmpty;
   }
 
-  // User Profile
+  // Backward-compatible aliases used by existing code if referenced
+  static Future<String?> getAccessToken() => getIdToken();
+
+  // Cached User Profile (secure encrypted storage)
   static Future<void> saveUser(Map<String, dynamic> userMap) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_keyUserData, jsonEncode(userMap));
+    await _secureStorage.write(key: _keyUserData, value: jsonEncode(userMap));
   }
 
   static Future<Map<String, dynamic>?> getUser() async {
-    final prefs = await SharedPreferences.getInstance();
-    final userStr = prefs.getString(_keyUserData);
-    if (userStr != null) {
-      try {
-        return jsonDecode(userStr) as Map<String, dynamic>;
-      } catch (_) {
-        return null;
-      }
+    final userStr = await _secureStorage.read(key: _keyUserData);
+    if (userStr == null || userStr.isEmpty) return null;
+    try {
+      return jsonDecode(userStr) as Map<String, dynamic>;
+    } catch (_) {
+      return null;
     }
-    return null;
   }
 
-  // Custom Base URL
+  // Non-sensitive API Base URL
   static Future<void> saveBaseUrl(String url) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_keyBaseUrl, url);
@@ -63,14 +56,9 @@ class TokenStorage {
     return prefs.getString(_keyBaseUrl) ?? ApiEndpoints.defaultBaseUrl;
   }
 
-  // Clear session on logout
+  // Clear all sensitive session data on logout (retains Base URL)
   static Future<void> clearAll() async {
-    final prefs = await SharedPreferences.getInstance();
-    final savedUrl = prefs.getString(_keyBaseUrl);
-    await prefs.clear();
-    // Retain custom Base URL across logouts
-    if (savedUrl != null) {
-      await prefs.setString(_keyBaseUrl, savedUrl);
-    }
+    await _secureStorage.delete(key: _keyIdToken);
+    await _secureStorage.delete(key: _keyUserData);
   }
 }

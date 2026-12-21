@@ -7,19 +7,19 @@ import '../../../core/widgets/custom_text_field.dart';
 import '../../../core/widgets/empty_state_view.dart';
 import '../../../core/widgets/error_view.dart';
 import '../../../core/widgets/status_badge.dart';
+import '../models/user_model.dart';
+import '../providers/auth_provider.dart';
 import '../providers/user_provider.dart';
 
 class UsersScreen extends ConsumerWidget {
   const UsersScreen({super.key});
 
   void _showAddUserDialog(BuildContext context, WidgetRef ref) {
-    final usernameController = TextEditingController();
-    final passwordController = TextEditingController();
-    final firstNameController = TextEditingController();
-    final lastNameController = TextEditingController();
-    final phoneController = TextEditingController();
+    final fullNameController = TextEditingController();
     final emailController = TextEditingController();
-    String selectedRole = 'SUPERVISOR';
+    final phoneController = TextEditingController();
+    final firebaseUidController = TextEditingController();
+    String selectedRole = 'MANAGER';
     final formKey = GlobalKey<FormState>();
 
     showDialog(
@@ -27,7 +27,7 @@ class UsersScreen extends ConsumerWidget {
       builder: (ctx) => StatefulBuilder(
         builder: (context, setState) => AlertDialog(
           backgroundColor: Colors.white,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           title: Text(
             'Create User Account',
             style: GoogleFonts.outfit(fontWeight: FontWeight.w700),
@@ -39,48 +39,34 @@ class UsersScreen extends ConsumerWidget {
                 width: 420,
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     CustomTextField(
-                      label: 'Username',
-                      controller: usernameController,
-                      hint: 'e.g. suresh_sup',
-                      validator: (v) => Validators.requiredField(v, 'Username'),
+                      label: 'Full Name',
+                      controller: fullNameController,
+                      hint: 'e.g. Suresh Kumar',
+                      validator: Validators.fullNameField,
                     ),
                     const SizedBox(height: 14),
                     CustomTextField(
-                      label: 'Password (min 6 chars)',
-                      controller: passwordController,
-                      hint: 'Enter strong password',
-                      validator: (v) => Validators.requiredField(v, 'Password'),
-                    ),
-                    const SizedBox(height: 14),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: CustomTextField(
-                            label: 'First Name',
-                            controller: firstNameController,
-                            hint: 'Suresh',
-                            validator: (v) => Validators.requiredField(v, 'First Name'),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: CustomTextField(
-                            label: 'Last Name',
-                            controller: lastNameController,
-                            hint: 'Kumar',
-                          ),
-                        ),
-                      ],
+                      label: 'Email Address',
+                      controller: emailController,
+                      hint: 'suresh@company.com',
+                      keyboardType: TextInputType.emailAddress,
+                      validator: Validators.emailField,
                     ),
                     const SizedBox(height: 14),
                     CustomTextField(
-                      label: 'Phone Number',
+                      label: 'Phone Number (Optional)',
                       controller: phoneController,
-                      hint: '9876543210',
+                      hint: '+919876543210',
                       keyboardType: TextInputType.phone,
-                      validator: Validators.phoneField,
+                    ),
+                    const SizedBox(height: 14),
+                    CustomTextField(
+                      label: 'Firebase UID (Optional)',
+                      controller: firebaseUidController,
+                      hint: 'Link existing Firebase Auth UID',
                     ),
                     const SizedBox(height: 14),
                     const Text(
@@ -94,9 +80,9 @@ class UsersScreen extends ConsumerWidget {
                         contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                       ),
                       items: const [
-                        DropdownMenuItem(value: 'SUPERVISOR', child: Text('Floor Supervisor (Mark Attendance)')),
-                        DropdownMenuItem(value: 'MANAGER', child: Text('Factory Manager (Manage Staff & Advances)')),
-                        DropdownMenuItem(value: 'ADMIN', child: Text('Administrator (Full Access & Payroll)')),
+                        DropdownMenuItem(value: 'SUPERVISOR', child: Text('Supervisor (Attendance)')),
+                        DropdownMenuItem(value: 'MANAGER', child: Text('Manager (Staff & Advances)')),
+                        DropdownMenuItem(value: 'ADMIN', child: Text('Administrator (Full Access)')),
                       ],
                       onChanged: (val) {
                         if (val != null) setState(() => selectedRole = val);
@@ -114,26 +100,81 @@ class UsersScreen extends ConsumerWidget {
             ),
             ElevatedButton(
               onPressed: () async {
-                if (formKey.currentState?.validate() ?? false) {
-                  final ok = await ref.read(userProvider.notifier).createUser(
-                        username: usernameController.text.trim(),
-                        password: passwordController.text.trim(),
-                        role: selectedRole,
-                        firstName: firstNameController.text.trim(),
-                        lastName: lastNameController.text.trim(),
-                        phone: phoneController.text.trim(),
-                        email: emailController.text.trim(),
-                      );
-                  if (ok && context.mounted) {
-                    Navigator.pop(ctx);
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('User account created successfully')),
+                if (!(formKey.currentState?.validate() ?? false)) return;
+                final rawPhone = phoneController.text.trim();
+                final phoneE164 = rawPhone.isNotEmpty
+                    ? Validators.normalizePhoneToE164(rawPhone)
+                    : '';
+                final res = await ref.read(userProvider.notifier).createUser(
+                      fullName: fullNameController.text.trim(),
+                      email: Validators.normalizeEmail(emailController.text),
+                      role: selectedRole,
+                      phone: phoneE164,
+                      firebaseUid: firebaseUidController.text.trim(),
                     );
-                  }
+                if (!context.mounted) return;
+                if (res.ok) {
+                  Navigator.pop(ctx);
                 }
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(res.message)),
+                );
               },
-              style: ElevatedButton.styleFrom(backgroundColor: AppColors.primary),
               child: const Text('Create User'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showRoleDialog(BuildContext context, WidgetRef ref, UserModel user) {
+    String selectedRole = user.role.apiValue;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setState) => AlertDialog(
+          backgroundColor: Colors.white,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: Text('Change Role', style: GoogleFonts.outfit(fontWeight: FontWeight.w700)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                user.fullName,
+                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue: selectedRole,
+                items: const [
+                  DropdownMenuItem(value: 'SUPERVISOR', child: Text('Supervisor')),
+                  DropdownMenuItem(value: 'MANAGER', child: Text('Manager')),
+                  DropdownMenuItem(value: 'ADMIN', child: Text('Admin')),
+                ],
+                onChanged: (val) {
+                  if (val != null) setState(() => selectedRole = val);
+                },
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel', style: TextStyle(color: AppColors.textSecondary)),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                final res = await ref.read(userProvider.notifier).updateRole(user.id, selectedRole);
+                if (!context.mounted) return;
+                Navigator.pop(ctx);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(res.message)),
+                );
+              },
+              child: const Text('Save Role'),
             ),
           ],
         ),
@@ -144,6 +185,7 @@ class UsersScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final userState = ref.watch(userProvider);
+    final currentUser = ref.watch(authProvider).user;
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -179,7 +221,7 @@ class UsersScreen extends ConsumerWidget {
           if (userState.users.isEmpty) {
             return EmptyStateView(
               title: 'No User Accounts',
-              message: 'No login accounts created yet.',
+              message: 'No user accounts found.',
               buttonText: 'Add User',
               onButtonPressed: () => _showAddUserDialog(context, ref),
             );
@@ -193,58 +235,116 @@ class UsersScreen extends ConsumerWidget {
               separatorBuilder: (_, index) => const SizedBox(height: 12),
               itemBuilder: (context, index) {
                 final user = userState.users[index];
+                final isSelf = currentUser?.id == user.id;
+
                 return Container(
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
                     color: Colors.white,
-                    borderRadius: BorderRadius.circular(16),
+                    borderRadius: BorderRadius.circular(14),
                     border: Border.all(color: AppColors.cardBorder),
                   ),
-                  child: Row(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      CircleAvatar(
-                        radius: 22,
-                        backgroundColor: AppColors.primary.withAlpha(20),
-                        child: Text(
-                          user.fullName.isNotEmpty ? user.fullName[0].toUpperCase() : 'U',
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.primary,
+                      Row(
+                        children: [
+                          CircleAvatar(
+                            radius: 21,
+                            backgroundColor: AppColors.primary.withAlpha(20),
+                            child: Text(
+                              user.fullName.isNotEmpty ? user.fullName[0].toUpperCase() : 'U',
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.primary,
+                              ),
+                            ),
                           ),
-                        ),
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(
-                                  user.fullName,
-                                  style: const TextStyle(
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w700,
-                                    color: AppColors.textPrimary,
-                                  ),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 4,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    Text(
+                                      user.fullName,
+                                      style: const TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w700,
+                                        color: AppColors.textPrimary,
+                                      ),
+                                    ),
+                                    StatusBadge(
+                                      text: user.role.displayName,
+                                      type: BadgeType.custom,
+                                      customBgColor: AppColors.accent.withAlpha(25),
+                                      customTextColor: AppColors.accentDark,
+                                    ),
+                                    StatusBadge(
+                                      text: user.accountStatus.displayName,
+                                      type: user.isOperational
+                                          ? BadgeType.active
+                                          : user.accountStatus == AccountStatus.pendingVerification
+                                              ? BadgeType.pending
+                                              : BadgeType.inactive,
+                                    ),
+                                  ],
                                 ),
-                                const SizedBox(width: 8),
-                                StatusBadge(
-                                  text: user.role.displayName,
-                                  type: BadgeType.custom,
-                                  customBgColor: AppColors.accent.withAlpha(25),
-                                  customTextColor: AppColors.accentDark,
+                                const SizedBox(height: 4),
+                                Text(
+                                  user.email.isNotEmpty ? user.email : '@${user.username}',
+                                  style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                                ),
+                                if (user.phone.isNotEmpty)
+                                  Text(
+                                    'Phone: ${user.phone}',
+                                    style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          if (!isSelf)
+                            PopupMenuButton<String>(
+                              onSelected: (action) async {
+                                if (action == 'role') {
+                                  _showRoleDialog(context, ref, user);
+                                } else if (action == 'activate' || action == 'deactivate') {
+                                  final res = await ref
+                                      .read(userProvider.notifier)
+                                      .setUserActive(user.id, action == 'activate');
+                                  if (!context.mounted) return;
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(content: Text(res.message)),
+                                  );
+                                }
+                              },
+                              itemBuilder: (_) => [
+                                const PopupMenuItem(value: 'role', child: Text('Change Role')),
+                                PopupMenuItem(
+                                  value: user.isOperational ? 'deactivate' : 'activate',
+                                  child: Text(user.isOperational ? 'Deactivate Account' : 'Activate Account'),
                                 ),
                               ],
                             ),
-                            const SizedBox(height: 4),
-                            Text(
-                              '@${user.username} • Phone: ${user.phone}',
-                              style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        children: [
+                          _verificationChip('Email', user.emailVerified),
+                          _verificationChip('Phone', user.phoneVerified),
+                          if (user.firebaseUid != null && user.firebaseUid!.isNotEmpty)
+                            const Chip(
+                              visualDensity: VisualDensity.compact,
+                              label: Text('Firebase Linked', style: TextStyle(fontSize: 11)),
                             ),
-                          ],
-                        ),
+                        ],
                       ),
                     ],
                   ),
@@ -253,6 +353,38 @@ class UsersScreen extends ConsumerWidget {
             ),
           );
         },
+      ),
+    );
+  }
+
+  Widget _verificationChip(String label, bool verified) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: verified ? AppColors.successLight : AppColors.background,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(
+          color: verified ? AppColors.success.withAlpha(80) : AppColors.cardBorder,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            verified ? Icons.verified_outlined : Icons.pending_outlined,
+            size: 13,
+            color: verified ? AppColors.successDark : AppColors.textTertiary,
+          ),
+          const SizedBox(width: 4),
+          Text(
+            '$label ${verified ? "Verified" : "Unverified"}',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: verified ? AppColors.successDark : AppColors.textSecondary,
+            ),
+          ),
+        ],
       ),
     );
   }

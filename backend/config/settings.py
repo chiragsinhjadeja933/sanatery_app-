@@ -1,6 +1,7 @@
 import os
 from pathlib import Path
 from datetime import timedelta
+from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -9,14 +10,19 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # Load environment variables from .env file
 load_dotenv(BASE_DIR / '.env')
 
-# SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = os.getenv('DJANGO_SECRET_KEY', 'django-insecure-factory-mgmt-sys-key-academic-2026')
-
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = os.getenv('DJANGO_DEBUG', 'True').lower() in ('true', '1', 't')
 
+# SECURITY WARNING: keep the secret key used in production secret!
+_DEV_ONLY_FALLBACK_KEY = 'django-insecure-dev-only-factory-mgmt-sys-key-2026-change-me'
+SECRET_KEY = os.getenv('DJANGO_SECRET_KEY', _DEV_ONLY_FALLBACK_KEY if DEBUG else '')
+if not DEBUG and (not SECRET_KEY or SECRET_KEY.startswith('django-insecure-') or len(SECRET_KEY) < 32):
+    raise ImproperlyConfigured(
+        'DJANGO_SECRET_KEY must be set to a strong (>= 32 char) secret when DJANGO_DEBUG is False.'
+    )
+
 # Allowed hosts configuration
-ALLOWED_HOSTS = [h.strip() for h in os.getenv('DJANGO_ALLOWED_HOSTS', '*').split(',') if h.strip()]
+ALLOWED_HOSTS = [h.strip() for h in os.getenv('DJANGO_ALLOWED_HOSTS', '127.0.0.1,localhost' if not DEBUG else '*').split(',') if h.strip()]
 
 # Application definition
 INSTALLED_APPS = [
@@ -165,7 +171,7 @@ SIMPLE_JWT = {
 }
 
 # CORS Configuration for Mobile / Web Access
-CORS_ALLOW_ALL_ORIGINS = os.getenv('CORS_ALLOW_ALL_ORIGINS', 'True').lower() in ('true', '1', 't')
+CORS_ALLOW_ALL_ORIGINS = os.getenv('CORS_ALLOW_ALL_ORIGINS', 'True' if DEBUG else 'False').lower() in ('true', '1', 't')
 if not CORS_ALLOW_ALL_ORIGINS:
     CORS_ALLOWED_ORIGINS = [
         origin.strip() 
@@ -181,4 +187,5 @@ CORS_ALLOW_HEADERS = [
     'user-agent',
     'x-csrftoken',
     'x-requested-with',
+    'idempotency-key',
 ]

@@ -3,18 +3,23 @@ class ApiResponse<T> {
   final String message;
   final T? data;
   final dynamic errors;
+  final int? statusCode;
+  final bool isRetryable;
 
   ApiResponse({
     required this.success,
     required this.message,
     this.data,
     this.errors,
+    this.statusCode,
+    this.isRetryable = false,
   });
 
   factory ApiResponse.fromJson(
     Map<String, dynamic> json,
-    T Function(dynamic json)? fromJsonT,
-  ) {
+    T Function(dynamic json)? fromJsonT, {
+    int? statusCode,
+  }) {
     final success = json['success'] as bool? ?? false;
     final message = json['message'] as String? ?? '';
     final rawData = json['data'];
@@ -31,23 +36,38 @@ class ApiResponse<T> {
       message: message,
       data: parsedData,
       errors: json['errors'],
+      statusCode: statusCode,
+      isRetryable: false,
     );
   }
 
-  factory ApiResponse.error(String errorMessage, {dynamic errors}) {
+  factory ApiResponse.error(
+    String errorMessage, {
+    dynamic errors,
+    int? statusCode,
+    bool isRetryable = false,
+  }) {
     return ApiResponse<T>(
       success: false,
       message: errorMessage,
       data: null,
       errors: errors,
+      statusCode: statusCode,
+      isRetryable: isRetryable,
     );
   }
 
-  factory ApiResponse.success(T data, {String message = 'Success'}) {
+  factory ApiResponse.success(
+    T data, {
+    String message = 'Success',
+    int? statusCode,
+  }) {
     return ApiResponse<T>(
       success: true,
       message: message,
       data: data,
+      statusCode: statusCode,
+      isRetryable: false,
     );
   }
 }

@@ -56,13 +56,17 @@ class StaffListScreen extends ConsumerWidget {
               children: [
                 // Search Input
                 TextField(
-                  onChanged: (val) => ref.read(staffProvider.notifier).updateSearch(val),
+                  onChanged: (val) =>
+                      ref.read(staffProvider.notifier).updateSearch(val),
                   decoration: InputDecoration(
                     hintText: 'Search by name, code (EMP001), designation...',
                     prefixIcon: const Icon(Icons.search, size: 20),
                     filled: true,
                     fillColor: AppColors.background,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 12,
+                    ),
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(12),
                       borderSide: const BorderSide(color: AppColors.cardBorder),
@@ -85,15 +89,20 @@ class StaffListScreen extends ConsumerWidget {
                         selected: staffState.filter.departmentId == null,
                         selectedColor: AppColors.primary,
                         labelStyle: TextStyle(
-                          color: staffState.filter.departmentId == null ? Colors.white : AppColors.textPrimary,
+                          color: staffState.filter.departmentId == null
+                              ? Colors.white
+                              : AppColors.textPrimary,
                           fontWeight: FontWeight.w600,
                           fontSize: 12,
                         ),
-                        onSelected: (_) => ref.read(staffProvider.notifier).updateDepartmentFilter(null),
+                        onSelected: (_) => ref
+                            .read(staffProvider.notifier)
+                            .updateDepartmentFilter(null),
                       ),
                       const SizedBox(width: 8),
                       ...deptState.departments.map((dept) {
-                        final isSelected = staffState.filter.departmentId == dept.id;
+                        final isSelected =
+                            staffState.filter.departmentId == dept.id;
                         return Padding(
                           padding: const EdgeInsets.only(right: 8),
                           child: FilterChip(
@@ -101,11 +110,17 @@ class StaffListScreen extends ConsumerWidget {
                             selected: isSelected,
                             selectedColor: AppColors.primary,
                             labelStyle: TextStyle(
-                              color: isSelected ? Colors.white : AppColors.textPrimary,
+                              color: isSelected
+                                  ? Colors.white
+                                  : AppColors.textPrimary,
                               fontWeight: FontWeight.w600,
                               fontSize: 12,
                             ),
-                            onSelected: (_) => ref.read(staffProvider.notifier).updateDepartmentFilter(isSelected ? null : dept.id),
+                            onSelected: (_) => ref
+                                .read(staffProvider.notifier)
+                                .updateDepartmentFilter(
+                                  isSelected ? null : dept.id,
+                                ),
                           ),
                         );
                       }),
@@ -126,23 +141,28 @@ class StaffListScreen extends ConsumerWidget {
                   return const Center(child: CircularProgressIndicator());
                 }
 
-                if (staffState.errorMessage != null && staffState.staffList.isEmpty) {
+                if (staffState.errorMessage != null &&
+                    staffState.staffList.isEmpty) {
                   return ErrorView(
                     message: staffState.errorMessage!,
-                    onRetry: () => ref.read(staffProvider.notifier).fetchStaffList(),
+                    onRetry: () =>
+                        ref.read(staffProvider.notifier).fetchStaffList(),
                   );
                 }
 
                 if (staffState.staffList.isEmpty) {
                   return EmptyStateView(
                     title: 'No Staff Found',
-                    message: 'No employee records matching your current filter criteria.',
+                    message:
+                        'No employee records matching your current filter criteria.',
                     buttonText: isManagerOrAdmin ? 'Register Employee' : null,
                     onButtonPressed: isManagerOrAdmin
                         ? () {
                             Navigator.push(
                               context,
-                              MaterialPageRoute(builder: (_) => const StaffFormScreen()),
+                              MaterialPageRoute(
+                                builder: (_) => const StaffFormScreen(),
+                              ),
                             );
                           }
                         : null,
@@ -150,7 +170,8 @@ class StaffListScreen extends ConsumerWidget {
                 }
 
                 return RefreshIndicator(
-                  onRefresh: () => ref.read(staffProvider.notifier).fetchStaffList(),
+                  onRefresh: () =>
+                      ref.read(staffProvider.notifier).fetchStaffList(),
                   child: ListView.separated(
                     padding: const EdgeInsets.all(16),
                     itemCount: staffState.staffList.length,
@@ -174,7 +195,9 @@ class StaffListScreen extends ConsumerWidget {
       onTap: () {
         Navigator.push(
           context,
-          MaterialPageRoute(builder: (_) => StaffDetailScreen(staffId: staff.id)),
+          MaterialPageRoute(
+            builder: (_) => StaffDetailScreen(staffId: staff.id),
+          ),
         );
       },
       borderRadius: BorderRadius.circular(16),
@@ -200,7 +223,9 @@ class StaffListScreen extends ConsumerWidget {
               radius: 24,
               backgroundColor: AppColors.primary.withAlpha(20),
               child: Text(
-                staff.fullName.isNotEmpty ? staff.fullName[0].toUpperCase() : 'E',
+                staff.fullName.isNotEmpty
+                    ? staff.fullName[0].toUpperCase()
+                    : 'E',
                 style: const TextStyle(
                   fontSize: 18,
                   fontWeight: FontWeight.w700,
@@ -237,7 +262,10 @@ class StaffListScreen extends ConsumerWidget {
                   Row(
                     children: [
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
                         decoration: BoxDecoration(
                           color: AppColors.background,
                           borderRadius: BorderRadius.circular(6),
@@ -266,18 +294,32 @@ class StaffListScreen extends ConsumerWidget {
                   const SizedBox(height: 8),
                   Row(
                     children: [
-                      const Icon(Icons.domain_outlined, size: 14, color: AppColors.textTertiary),
+                      const Icon(
+                        Icons.domain_outlined,
+                        size: 14,
+                        color: AppColors.textTertiary,
+                      ),
                       const SizedBox(width: 4),
                       Text(
                         staff.departmentName,
-                        style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppColors.textSecondary,
+                        ),
                       ),
                       const SizedBox(width: 12),
-                      const Icon(Icons.schedule_outlined, size: 14, color: AppColors.textTertiary),
+                      const Icon(
+                        Icons.schedule_outlined,
+                        size: 14,
+                        color: AppColors.textTertiary,
+                      ),
                       const SizedBox(width: 4),
                       Text(
                         staff.shiftName ?? 'No Shift',
-                        style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppColors.textSecondary,
+                        ),
                       ),
                     ],
                   ),

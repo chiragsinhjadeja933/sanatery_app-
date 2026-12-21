@@ -1,8 +1,12 @@
+import logging
+
 from rest_framework.views import exception_handler
 from rest_framework.exceptions import ValidationError, AuthenticationFailed, NotAuthenticated, PermissionDenied
 from django.db import IntegrityError
 from rest_framework.response import Response
 from rest_framework import status
+
+logger = logging.getLogger(__name__)
 
 def custom_exception_handler(exc, context):
     """
@@ -32,17 +36,18 @@ def custom_exception_handler(exc, context):
         response.data = custom_data
         return response
 
-    # Handle database integrity errors gracefully
+    # Handle database integrity errors gracefully without leaking internal DB schema details
     if isinstance(exc, IntegrityError):
-        err_msg = str(exc)
+        logger.warning("Database integrity error handled at API boundary: %s", exc)
+        err_msg = str(exc).lower()
         user_message = "A database constraint violation occurred."
-        if "unique" in err_msg.lower() or "duplicate" in err_msg.lower():
+        if "unique" in err_msg or "duplicate" in err_msg:
             user_message = "A record with these details already exists."
-        
+
         return Response({
             "success": False,
             "message": user_message,
-            "errors": {"detail": str(exc)}
+            "errors": {"detail": user_message}
         }, status=status.HTTP_400_BAD_REQUEST)
 
     return None

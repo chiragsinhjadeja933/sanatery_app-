@@ -18,6 +18,7 @@ class DashboardKpiModel {
   final int finalizedPayrollCount;
   final double totalNetPayroll;
   final double totalAdvancesDisbursed;
+  final bool hasFinancialMetrics;
 
   DashboardKpiModel({
     required this.totalActiveStaff,
@@ -37,6 +38,7 @@ class DashboardKpiModel {
     required this.finalizedPayrollCount,
     required this.totalNetPayroll,
     required this.totalAdvancesDisbursed,
+    this.hasFinancialMetrics = false,
   });
 
   double get attendanceRate {
@@ -47,7 +49,9 @@ class DashboardKpiModel {
   factory DashboardKpiModel.fromJson(Map<String, dynamic> json) {
     final overview = json['factory_overview'] as Map<String, dynamic>? ?? {};
     final att = json['today_attendance'] as Map<String, dynamic>? ?? {};
-    final payroll = json['current_month_payroll'] as Map<String, dynamic>? ?? {};
+    final payrollRaw = json['current_month_payroll'];
+    final hasFinancial = payrollRaw is Map<String, dynamic>;
+    final payroll = hasFinancial ? payrollRaw : <String, dynamic>{};
 
     return DashboardKpiModel(
       totalActiveStaff: overview['total_active_staff'] as int? ?? 0,
@@ -60,13 +64,22 @@ class DashboardKpiModel {
       absentToday: att['absent'] as int? ?? 0,
       leaveToday: att['leave'] as int? ?? 0,
       unmarkedToday: att['unmarked'] as int? ?? 0,
-      todayOtHours: double.tryParse(att['total_overtime_hours']?.toString() ?? '0') ?? 0.0,
-      payrollMonth: payroll['month'] as int? ?? 1,
-      payrollYear: payroll['year'] as int? ?? 2026,
+      todayOtHours:
+          double.tryParse(att['total_overtime_hours']?.toString() ?? '0') ??
+          0.0,
+      payrollMonth: payroll['month'] as int? ?? DateTime.now().month,
+      payrollYear: payroll['year'] as int? ?? DateTime.now().year,
       draftPayrollCount: payroll['draft_count'] as int? ?? 0,
       finalizedPayrollCount: payroll['finalized_count'] as int? ?? 0,
-      totalNetPayroll: double.tryParse(payroll['total_net_salary']?.toString() ?? '0') ?? 0.0,
-      totalAdvancesDisbursed: double.tryParse(payroll['total_advances_disbursed']?.toString() ?? '0') ?? 0.0,
+      totalNetPayroll:
+          double.tryParse(payroll['total_net_salary']?.toString() ?? '0') ??
+          0.0,
+      totalAdvancesDisbursed:
+          double.tryParse(
+            payroll['total_advances_disbursed']?.toString() ?? '0',
+          ) ??
+          0.0,
+      hasFinancialMetrics: hasFinancial,
     );
   }
 }

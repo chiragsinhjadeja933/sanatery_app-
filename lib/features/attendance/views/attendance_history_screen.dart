@@ -6,9 +6,11 @@ import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/empty_state_view.dart';
 import '../../../core/widgets/error_view.dart';
 import '../../../core/widgets/status_badge.dart';
+import '../../auth/providers/auth_provider.dart';
 import '../../staff/providers/staff_provider.dart';
 import '../models/attendance_model.dart';
 import '../providers/attendance_provider.dart';
+import 'attendance_edit_modal.dart';
 
 class AttendanceHistoryScreen extends ConsumerStatefulWidget {
   final int? initialStaffId;
@@ -21,10 +23,12 @@ class AttendanceHistoryScreen extends ConsumerStatefulWidget {
   });
 
   @override
-  ConsumerState<AttendanceHistoryScreen> createState() => _AttendanceHistoryScreenState();
+  ConsumerState<AttendanceHistoryScreen> createState() =>
+      _AttendanceHistoryScreenState();
 }
 
-class _AttendanceHistoryScreenState extends ConsumerState<AttendanceHistoryScreen> {
+class _AttendanceHistoryScreenState
+    extends ConsumerState<AttendanceHistoryScreen> {
   late int _month;
   late int _year;
   int? _selectedStaffId;
@@ -86,28 +90,88 @@ class _AttendanceHistoryScreenState extends ConsumerState<AttendanceHistoryScree
     _loadRecords();
   }
 
+  Future<void> _openRecordEditModal(
+    AttendanceRecordModel record,
+    bool isManagerOrAdmin,
+  ) async {
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (_) => AttendanceEditModal(
+        staffName: record.staffName,
+        employeeCode: record.employeeCode,
+        dateLabel: Formatters.formatDate(record.date),
+        initialStatus: record.status,
+        initialOvertimeHours: record.overtimeHours,
+        initialOvertimePaymentAmount: record.overtimePaymentAmount,
+        initialRemarks: record.remarks,
+        isPayrollFinalized: record.isPayrollFinalized,
+        canEditOvertime: isManagerOrAdmin,
+        onSave:
+            ({
+              required String status,
+              required double overtimeHours,
+              required double overtimePaymentAmount,
+              required String remarks,
+            }) async {
+              final repo = ref.read(attendanceRepositoryProvider);
+              final res = await repo.updateAttendanceRecord(
+                id: record.id,
+                status: status,
+                overtimeHours: isManagerOrAdmin ? overtimeHours : null,
+                overtimePaymentAmount: isManagerOrAdmin
+                    ? overtimePaymentAmount
+                    : null,
+                remarks: remarks,
+              );
+              if (res.success) {
+                return null;
+              }
+              return res.message.isNotEmpty
+                  ? res.message
+                  : 'Failed to update attendance record.';
+            },
+      ),
+    );
+    if (saved == true) {
+      await _loadRecords();
+      await ref.read(attendanceProvider.notifier).loadRosterAndSummary();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final staffState = ref.watch(staffProvider);
+    final isManagerOrAdmin =
+        ref.watch(authProvider).user?.isManagerOrAdmin ?? false;
 
-    int presentCount = _records.where((r) => r.status.toUpperCase() == 'PRESENT').length;
-    int halfDayCount = _records.where((r) => r.status.toUpperCase() == 'HALF_DAY').length;
-    int absentCount = _records.where((r) => r.status.toUpperCase() == 'ABSENT').length;
-    int leaveCount = _records.where((r) => r.status.toUpperCase() == 'LEAVE').length;
+    int presentCount = _records
+        .where((r) => r.status.toUpperCase() == 'PRESENT')
+        .length;
+    int halfDayCount = _records
+        .where((r) => r.status.toUpperCase() == 'HALF_DAY')
+        .length;
+    int absentCount = _records
+        .where((r) => r.status.toUpperCase() == 'ABSENT')
+        .length;
+    int leaveCount = _records
+        .where((r) => r.status.toUpperCase() == 'LEAVE')
+        .length;
     double totalOt = _records.fold(0.0, (sum, r) => sum + r.overtimeHours);
-    double totalOtPay = _records.fold(0.0, (sum, r) => sum + r.overtimeAmount);
+    double totalOtPay = _records.fold(
+      0.0,
+      (sum, r) => sum + r.overtimePaymentAmount,
+    );
 
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
-        title: Text(widget.initialStaffName != null
-            ? '${widget.initialStaffName} Attendance'
-            : 'Attendance History'),
+        title: Text(
+          widget.initialStaffName != null
+              ? '${widget.initialStaffName} Attendance'
+              : 'Attendance History',
+        ),
         actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            onPressed: _loadRecords,
-          ),
+          IconButton(icon: const Icon(Icons.refresh), onPressed: _loadRecords),
         ],
       ),
       body: Column(
@@ -140,7 +204,8 @@ class _AttendanceHistoryScreenState extends ConsumerState<AttendanceHistoryScree
           ),
 
           // 2. Optional Staff Filter (if not pre-locked to single staff)
-          if (widget.initialStaffId == null && staffState.staffList.isNotEmpty) ...[
+          if (widget.initialStaffId == null &&
+              staffState.staffList.isNotEmpty) ...[
             Container(
               color: Colors.white,
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
@@ -148,7 +213,10 @@ class _AttendanceHistoryScreenState extends ConsumerState<AttendanceHistoryScree
                 initialValue: _selectedStaffId,
                 decoration: const InputDecoration(
                   labelText: 'Filter by Employee',
-                  contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  contentPadding: EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
                 ),
                 items: [
                   const DropdownMenuItem<int?>(
@@ -178,18 +246,26 @@ class _AttendanceHistoryScreenState extends ConsumerState<AttendanceHistoryScree
               children: [
                 _buildMetricPill('Present', '$presentCount', AppColors.success),
                 const SizedBox(width: 6),
-                _buildMetricPill('Half-Day', '$halfDayCount', AppColors.warning),
+                _buildMetricPill(
+                  'Half-Day',
+                  '$halfDayCount',
+                  AppColors.warning,
+                ),
                 const SizedBox(width: 6),
                 _buildMetricPill('Absent', '$absentCount', AppColors.danger),
                 const SizedBox(width: 6),
                 _buildMetricPill('Leave', '$leaveCount', AppColors.info),
                 const SizedBox(width: 6),
-                _buildMetricPill('OT', '${totalOt.toStringAsFixed(1)}h', AppColors.purple),
+                _buildMetricPill(
+                  'OT',
+                  '${totalOt.toStringAsFixed(1)}h',
+                  AppColors.purple,
+                ),
               ],
             ),
           ),
 
-          if (totalOtPay > 0)
+          if (isManagerOrAdmin && totalOtPay > 0)
             Container(
               margin: const EdgeInsets.fromLTRB(16, 8, 16, 4),
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
@@ -203,16 +279,24 @@ class _AttendanceHistoryScreenState extends ConsumerState<AttendanceHistoryScree
                 children: [
                   const Row(
                     children: [
-                      Icon(Icons.more_time_rounded, size: 16, color: AppColors.purple),
+                      Icon(
+                        Icons.payments_outlined,
+                        size: 16,
+                        color: AppColors.purple,
+                      ),
                       SizedBox(width: 6),
                       Text(
-                        'Total Overtime Earned',
-                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.purple),
+                        'Total Overtime Payment',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.purple,
+                        ),
                       ),
                     ],
                   ),
                   Text(
-                    Formatters.formatCurrency(totalOtPay),
+                    Formatters.formatCurrency(totalOtPay, showDecimals: true),
                     style: GoogleFonts.outfit(
                       fontSize: 14,
                       fontWeight: FontWeight.w800,
@@ -243,7 +327,8 @@ class _AttendanceHistoryScreenState extends ConsumerState<AttendanceHistoryScree
                 if (_records.isEmpty) {
                   return EmptyStateView(
                     title: 'No Logs Found',
-                    message: 'No attendance marked for ${Formatters.formatMonthYear(_month, _year)}.',
+                    message:
+                        'No attendance marked for ${Formatters.formatMonthYear(_month, _year)}.',
                   );
                 }
 
@@ -253,7 +338,7 @@ class _AttendanceHistoryScreenState extends ConsumerState<AttendanceHistoryScree
                   separatorBuilder: (_, index) => const SizedBox(height: 10),
                   itemBuilder: (context, index) {
                     final record = _records[index];
-                    return _buildRecordCard(record);
+                    return _buildRecordCard(record, isManagerOrAdmin);
                   },
                 );
               },
@@ -296,7 +381,7 @@ class _AttendanceHistoryScreenState extends ConsumerState<AttendanceHistoryScree
     );
   }
 
-  Widget _buildRecordCard(AttendanceRecordModel record) {
+  Widget _buildRecordCard(AttendanceRecordModel record, bool isManagerOrAdmin) {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -328,7 +413,10 @@ class _AttendanceHistoryScreenState extends ConsumerState<AttendanceHistoryScree
                   record.dateTime != null
                       ? Formatters.formatDate(record.date).split(' ')[1]
                       : '',
-                  style: const TextStyle(fontSize: 10, color: AppColors.textSecondary),
+                  style: const TextStyle(
+                    fontSize: 10,
+                    color: AppColors.textSecondary,
+                  ),
                 ),
               ],
             ),
@@ -343,34 +431,44 @@ class _AttendanceHistoryScreenState extends ConsumerState<AttendanceHistoryScree
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(
-                      record.staffName,
-                      style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.textPrimary,
+                    Expanded(
+                      child: Text(
+                        record.staffName,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.textPrimary,
+                        ),
                       ),
                     ),
                     StatusBadge.fromAttendanceStatus(record.status),
                   ],
                 ),
                 const SizedBox(height: 4),
-                Row(
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     Text(
                       record.employeeCode,
-                      style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: AppColors.textSecondary,
+                      ),
                     ),
-                    if (record.overtimeHours > 0) ...[
-                      const SizedBox(width: 8),
+                    if (record.overtimeHours > 0)
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
                         decoration: BoxDecoration(
                           color: AppColors.purpleLight,
                           borderRadius: BorderRadius.circular(4),
                         ),
                         child: Text(
-                          '+${record.overtimeHours.toStringAsFixed(1)}h OT (${Formatters.formatCurrency(record.overtimeAmount)})',
+                          'OT Hours: ${record.overtimeHours.toStringAsFixed(1)}h',
                           style: const TextStyle(
                             fontSize: 10,
                             fontWeight: FontWeight.w700,
@@ -378,7 +476,44 @@ class _AttendanceHistoryScreenState extends ConsumerState<AttendanceHistoryScree
                           ),
                         ),
                       ),
-                    ],
+                    if (isManagerOrAdmin && record.overtimePaymentAmount > 0)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.successLight,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          'OT Pay: ${Formatters.formatCurrency(record.overtimePaymentAmount, showDecimals: true)}',
+                          style: const TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.successDark,
+                          ),
+                        ),
+                      ),
+                    if (record.isPayrollFinalized)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.warningLight,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: const Text(
+                          'Payroll finalized',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.warningDark,
+                          ),
+                        ),
+                      ),
                   ],
                 ),
                 if (record.remarks.isNotEmpty) ...[
@@ -395,6 +530,22 @@ class _AttendanceHistoryScreenState extends ConsumerState<AttendanceHistoryScree
               ],
             ),
           ),
+          if (isManagerOrAdmin)
+            IconButton(
+              icon: Icon(
+                record.isPayrollFinalized
+                    ? Icons.lock_outline
+                    : Icons.edit_outlined,
+                size: 18,
+                color: record.isPayrollFinalized
+                    ? AppColors.warningDark
+                    : AppColors.primary,
+              ),
+              tooltip: record.isPayrollFinalized
+                  ? 'Payroll finalized'
+                  : 'Edit Attendance & OT',
+              onPressed: () => _openRecordEditModal(record, isManagerOrAdmin),
+            ),
         ],
       ),
     );

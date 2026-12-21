@@ -6,14 +6,21 @@ import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/custom_button.dart';
 import '../../../core/widgets/empty_state_view.dart';
 import '../../../core/widgets/error_view.dart';
+import '../../auth/providers/auth_provider.dart';
 import '../../departments/providers/department_provider.dart';
 import '../models/attendance_model.dart';
+import '../models/attendance_sync_operation.dart';
 import '../providers/attendance_provider.dart';
+import 'attendance_edit_modal.dart';
 
 class DailyRosterScreen extends ConsumerWidget {
   const DailyRosterScreen({super.key});
 
-  Future<void> _pickDate(BuildContext context, WidgetRef ref, DateTime currentDate) async {
+  Future<void> _pickDate(
+    BuildContext context,
+    WidgetRef ref,
+    DateTime currentDate,
+  ) async {
     final picked = await showDatePicker(
       context: context,
       initialDate: currentDate,
@@ -25,7 +32,11 @@ class DailyRosterScreen extends ConsumerWidget {
     }
   }
 
-  void _showRemarksDialog(BuildContext context, WidgetRef ref, AttendanceRosterItem item) {
+  void _showRemarksDialog(
+    BuildContext context,
+    WidgetRef ref,
+    AttendanceRosterItem item,
+  ) {
     final controller = TextEditingController(text: item.remarks);
     showDialog(
       context: context,
@@ -46,11 +57,16 @@ class DailyRosterScreen extends ConsumerWidget {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel', style: TextStyle(color: AppColors.textSecondary)),
+            child: const Text(
+              'Cancel',
+              style: TextStyle(color: AppColors.textSecondary),
+            ),
           ),
           ElevatedButton(
             onPressed: () {
-              ref.read(attendanceProvider.notifier).setRemarks(item.staffId, controller.text.trim());
+              ref
+                  .read(attendanceProvider.notifier)
+                  .setRemarks(item.staffId, controller.text.trim());
               Navigator.pop(ctx);
             },
             style: ElevatedButton.styleFrom(backgroundColor: AppColors.primary),
@@ -61,10 +77,53 @@ class DailyRosterScreen extends ConsumerWidget {
     );
   }
 
+  Future<void> _openEditModal(
+    BuildContext context,
+    WidgetRef ref,
+    AttendanceRosterItem item,
+    DateTime selectedDate,
+    bool isManagerOrAdmin,
+  ) async {
+    await showDialog<bool>(
+      context: context,
+      builder: (_) => AttendanceEditModal(
+        staffName: item.fullName,
+        employeeCode: item.employeeCode,
+        dateLabel: Formatters.formatDate(selectedDate),
+        initialStatus: item.status ?? 'PRESENT',
+        initialOvertimeHours: item.overtimeHours,
+        initialOvertimePaymentAmount: item.overtimePaymentAmount,
+        initialRemarks: item.remarks,
+        isPayrollFinalized: item.isPayrollFinalized,
+        canEditOvertime: isManagerOrAdmin,
+        onSave:
+            ({
+              required String status,
+              required double overtimeHours,
+              required double overtimePaymentAmount,
+              required String remarks,
+            }) async {
+              ref
+                  .read(attendanceProvider.notifier)
+                  .setOvertimeDetails(
+                    item.staffId,
+                    status: status,
+                    overtimeHours: overtimeHours,
+                    overtimePaymentAmount: overtimePaymentAmount,
+                    remarks: remarks,
+                  );
+              return null;
+            },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final attState = ref.watch(attendanceProvider);
     final deptState = ref.watch(departmentProvider);
+    final isManagerOrAdmin =
+        ref.watch(authProvider).user?.isManagerOrAdmin ?? false;
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -73,7 +132,8 @@ class DailyRosterScreen extends ConsumerWidget {
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh),
-            onPressed: () => ref.read(attendanceProvider.notifier).loadRosterAndSummary(),
+            onPressed: () =>
+                ref.read(attendanceProvider.notifier).loadRosterAndSummary(),
           ),
         ],
       ),
@@ -89,7 +149,9 @@ class DailyRosterScreen extends ConsumerWidget {
                 IconButton(
                   icon: const Icon(Icons.chevron_left_rounded, size: 28),
                   onPressed: () {
-                    final prevDay = attState.selectedDate.subtract(const Duration(days: 1));
+                    final prevDay = attState.selectedDate.subtract(
+                      const Duration(days: 1),
+                    );
                     ref.read(attendanceProvider.notifier).changeDate(prevDay);
                   },
                 ),
@@ -97,7 +159,10 @@ class DailyRosterScreen extends ConsumerWidget {
                   onTap: () => _pickDate(context, ref, attState.selectedDate),
                   borderRadius: BorderRadius.circular(10),
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
                     decoration: BoxDecoration(
                       color: AppColors.background,
                       borderRadius: BorderRadius.circular(10),
@@ -105,7 +170,11 @@ class DailyRosterScreen extends ConsumerWidget {
                     ),
                     child: Row(
                       children: [
-                        const Icon(Icons.calendar_month_outlined, size: 18, color: AppColors.primary),
+                        const Icon(
+                          Icons.calendar_month_outlined,
+                          size: 18,
+                          color: AppColors.primary,
+                        ),
                         const SizedBox(width: 8),
                         Text(
                           Formatters.formatDate(attState.selectedDate),
@@ -122,7 +191,9 @@ class DailyRosterScreen extends ConsumerWidget {
                 IconButton(
                   icon: const Icon(Icons.chevron_right_rounded, size: 28),
                   onPressed: () {
-                    final nextDay = attState.selectedDate.add(const Duration(days: 1));
+                    final nextDay = attState.selectedDate.add(
+                      const Duration(days: 1),
+                    );
                     ref.read(attendanceProvider.notifier).changeDate(nextDay);
                   },
                 ),
@@ -186,11 +257,15 @@ class DailyRosterScreen extends ConsumerWidget {
                           selected: attState.selectedDepartmentId == null,
                           selectedColor: AppColors.primary,
                           labelStyle: TextStyle(
-                            color: attState.selectedDepartmentId == null ? Colors.white : AppColors.textPrimary,
+                            color: attState.selectedDepartmentId == null
+                                ? Colors.white
+                                : AppColors.textPrimary,
                             fontWeight: FontWeight.w600,
                             fontSize: 11,
                           ),
-                          onSelected: (_) => ref.read(attendanceProvider.notifier).changeDepartment(null),
+                          onSelected: (_) => ref
+                              .read(attendanceProvider.notifier)
+                              .changeDepartment(null),
                         ),
                         const SizedBox(width: 6),
                         ...deptState.departments.map((d) {
@@ -202,11 +277,15 @@ class DailyRosterScreen extends ConsumerWidget {
                               selected: isSel,
                               selectedColor: AppColors.primary,
                               labelStyle: TextStyle(
-                                color: isSel ? Colors.white : AppColors.textPrimary,
+                                color: isSel
+                                    ? Colors.white
+                                    : AppColors.textPrimary,
                                 fontWeight: FontWeight.w600,
                                 fontSize: 11,
                               ),
-                              onSelected: (_) => ref.read(attendanceProvider.notifier).changeDepartment(isSel ? null : d.id),
+                              onSelected: (_) => ref
+                                  .read(attendanceProvider.notifier)
+                                  .changeDepartment(isSel ? null : d.id),
                             ),
                           );
                         }),
@@ -216,16 +295,30 @@ class DailyRosterScreen extends ConsumerWidget {
                 ),
                 const SizedBox(width: 8),
                 TextButton.icon(
-                  onPressed: () => ref.read(attendanceProvider.notifier).markAllPresent(),
-                  icon: const Icon(Icons.done_all_rounded, size: 16, color: AppColors.successDark),
+                  onPressed: () =>
+                      ref.read(attendanceProvider.notifier).markAllPresent(),
+                  icon: const Icon(
+                    Icons.done_all_rounded,
+                    size: 16,
+                    color: AppColors.successDark,
+                  ),
                   label: const Text(
                     'All Present',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.successDark),
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.successDark,
+                    ),
                   ),
                   style: TextButton.styleFrom(
                     backgroundColor: AppColors.successLight,
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
                   ),
                 ),
               ],
@@ -233,6 +326,12 @@ class DailyRosterScreen extends ConsumerWidget {
           ),
 
           const Divider(height: 1),
+
+          // 3b. Sync Queue Status Banner (Pending / Needs Attention / Synced)
+          if (attState.needsAttentionCount > 0 ||
+              attState.pendingSyncCount > 0 ||
+              attState.syncedCount > 0)
+            _buildSyncBanner(context, ref, attState),
 
           // 4. Roster List
           Expanded(
@@ -245,14 +344,17 @@ class DailyRosterScreen extends ConsumerWidget {
                 if (attState.errorMessage != null && attState.roster.isEmpty) {
                   return ErrorView(
                     message: attState.errorMessage!,
-                    onRetry: () => ref.read(attendanceProvider.notifier).loadRosterAndSummary(),
+                    onRetry: () => ref
+                        .read(attendanceProvider.notifier)
+                        .loadRosterAndSummary(),
                   );
                 }
 
                 if (attState.roster.isEmpty) {
                   return const EmptyStateView(
                     title: 'No Active Staff',
-                    message: 'No employees found for this department or roster date.',
+                    message:
+                        'No employees found for this department or roster date.',
                   );
                 }
 
@@ -262,7 +364,13 @@ class DailyRosterScreen extends ConsumerWidget {
                   separatorBuilder: (_, index) => const SizedBox(height: 12),
                   itemBuilder: (context, index) {
                     final item = attState.roster[index];
-                    return _buildRosterCard(context, ref, item);
+                    return _buildRosterCard(
+                      context,
+                      ref,
+                      item,
+                      attState.selectedDate,
+                      isManagerOrAdmin,
+                    );
                   },
                 );
               },
@@ -288,12 +396,19 @@ class DailyRosterScreen extends ConsumerWidget {
               child: SafeArea(
                 child: Row(
                   children: [
-                    const Icon(Icons.info_outline, color: AppColors.warningDark, size: 20),
+                    const Icon(
+                      Icons.info_outline,
+                      color: AppColors.warningDark,
+                      size: 20,
+                    ),
                     const SizedBox(width: 8),
                     const Expanded(
                       child: Text(
                         'Unsaved Attendance Changes',
-                        style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13,
+                        ),
                       ),
                     ),
                     CustomButton(
@@ -304,10 +419,28 @@ class DailyRosterScreen extends ConsumerWidget {
                       height: 42,
                       width: 140,
                       onPressed: () async {
-                        final ok = await ref.read(attendanceProvider.notifier).saveAttendance();
-                        if (ok && context.mounted) {
+                        final ok = await ref
+                            .read(attendanceProvider.notifier)
+                            .saveAttendance(includeOvertime: isManagerOrAdmin);
+                        if (!context.mounted) return;
+                        final latest = ref.read(attendanceProvider);
+                        if (ok) {
                           ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Attendance roster saved successfully!')),
+                            const SnackBar(
+                              content: Text('Attendance synced with server!'),
+                            ),
+                          );
+                        } else if (latest.pendingSyncCount > 0) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                'Offline: queued for automatic sync (Pending).',
+                              ),
+                            ),
+                          );
+                        } else if (latest.errorMessage != null) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text(latest.errorMessage!)),
                           );
                         }
                       },
@@ -320,7 +453,163 @@ class DailyRosterScreen extends ConsumerWidget {
     );
   }
 
-  Widget _buildSummaryPill({required String label, required int count, required Color color}) {
+  Widget _buildSyncBanner(
+    BuildContext context,
+    WidgetRef ref,
+    AttendanceState attState,
+  ) {
+    final attentionOps = attState.syncOperations
+        .where((o) => o.state == SyncOperationState.needsAttention)
+        .toList();
+    final pendingOps = attState.syncOperations
+        .where((o) => o.state == SyncOperationState.pending)
+        .toList();
+
+    if (attentionOps.isNotEmpty) {
+      final firstOp = attentionOps.first;
+      return Container(
+        width: double.infinity,
+        color: AppColors.dangerLight,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        child: Row(
+          children: [
+            const Icon(
+              Icons.warning_amber_rounded,
+              color: AppColors.dangerDark,
+              size: 20,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Needs Attention (${attentionOps.length} sync item${attentionOps.length > 1 ? 's' : ''})',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.dangerDark,
+                    ),
+                  ),
+                  Text(
+                    firstOp.lastError ?? 'Submission rejected by server.',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: AppColors.dangerDark,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            TextButton(
+              onPressed: () => ref
+                  .read(attendanceProvider.notifier)
+                  .retryAllNeedsAttention(),
+              child: Text(
+                attentionOps.length > 1 ? 'Retry All' : 'Retry',
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+            ),
+            IconButton(
+              icon: const Icon(
+                Icons.close,
+                size: 18,
+                color: AppColors.dangerDark,
+              ),
+              tooltip: 'Dismiss',
+              onPressed: () => ref
+                  .read(attendanceProvider.notifier)
+                  .dismissOperation(firstOp.operationId),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (pendingOps.isNotEmpty) {
+      return Container(
+        width: double.infinity,
+        color: AppColors.warningLight,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        child: Row(
+          children: [
+            const Icon(
+              Icons.cloud_upload_outlined,
+              color: AppColors.warningDark,
+              size: 18,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Pending Sync: ${pendingOps.length} queued sheet${pendingOps.length > 1 ? 's' : ''} waiting for network',
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.warningDark,
+                ),
+              ),
+            ),
+            TextButton(
+              onPressed: attState.isSyncing
+                  ? null
+                  : () => ref
+                        .read(attendanceProvider.notifier)
+                        .processSyncQueue(),
+              child: Text(
+                attState.isSyncing ? 'Syncing...' : 'Retry Now',
+                style: const TextStyle(
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.warningDark,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Container(
+      width: double.infinity,
+      color: AppColors.successLight,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.cloud_done_outlined,
+            color: AppColors.successDark,
+            size: 18,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'Synced (${attState.syncedCount} offline batch${attState.syncedCount > 1 ? 'es' : ''} confirmed)',
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: AppColors.successDark,
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: () =>
+                ref.read(attendanceProvider.notifier).clearSyncedOperations(),
+            child: const Text(
+              'Clear',
+              style: TextStyle(fontSize: 11, color: AppColors.successDark),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSummaryPill({
+    required String label,
+    required int count,
+    required Color color,
+  }) {
     return Expanded(
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 6),
@@ -352,7 +641,14 @@ class DailyRosterScreen extends ConsumerWidget {
     );
   }
 
-  Widget _buildRosterCard(BuildContext context, WidgetRef ref, AttendanceRosterItem item) {
+  Widget _buildRosterCard(
+    BuildContext context,
+    WidgetRef ref,
+    AttendanceRosterItem item,
+    DateTime selectedDate,
+    bool isManagerOrAdmin,
+  ) {
+    final isLocked = item.isPayrollFinalized;
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -381,30 +677,77 @@ class DailyRosterScreen extends ConsumerWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      item.fullName,
-                      style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.textPrimary,
-                      ),
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            item.fullName,
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.textPrimary,
+                            ),
+                          ),
+                        ),
+                        if (isLocked) ...[
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.warningLight,
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.lock_outline,
+                                  size: 11,
+                                  color: AppColors.warningDark,
+                                ),
+                                SizedBox(width: 3),
+                                Text(
+                                  'Payroll finalized',
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.warningDark,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                     const SizedBox(height: 2),
                     Text(
                       '${item.employeeCode} • ${item.departmentName} • ${item.shiftName}',
-                      style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppColors.textSecondary,
+                      ),
                     ),
                   ],
                 ),
               ),
               IconButton(
                 icon: Icon(
-                  item.remarks.isNotEmpty ? Icons.chat_bubble : Icons.chat_bubble_outline,
-                  color: item.remarks.isNotEmpty ? AppColors.accentDark : AppColors.textTertiary,
+                  item.remarks.isNotEmpty
+                      ? Icons.chat_bubble
+                      : Icons.chat_bubble_outline,
+                  color: item.remarks.isNotEmpty
+                      ? AppColors.accentDark
+                      : AppColors.textTertiary,
                   size: 20,
                 ),
-                tooltip: 'Add Remarks',
-                onPressed: () => _showRemarksDialog(context, ref, item),
+                tooltip: isLocked ? 'Payroll finalized' : 'Add Remarks',
+                onPressed: isLocked
+                    ? null
+                    : () => _showRemarksDialog(context, ref, item),
               ),
             ],
           ),
@@ -418,7 +761,11 @@ class DailyRosterScreen extends ConsumerWidget {
                 statusKey: 'PRESENT',
                 isSelected: item.status == 'PRESENT',
                 activeColor: AppColors.success,
-                onTap: () => ref.read(attendanceProvider.notifier).setStaffStatus(item.staffId, 'PRESENT'),
+                onTap: isLocked
+                    ? null
+                    : () => ref
+                          .read(attendanceProvider.notifier)
+                          .setStaffStatus(item.staffId, 'PRESENT'),
               ),
               const SizedBox(width: 6),
               _buildStatusBtn(
@@ -426,7 +773,11 @@ class DailyRosterScreen extends ConsumerWidget {
                 statusKey: 'HALF_DAY',
                 isSelected: item.status == 'HALF_DAY',
                 activeColor: AppColors.warning,
-                onTap: () => ref.read(attendanceProvider.notifier).setStaffStatus(item.staffId, 'HALF_DAY'),
+                onTap: isLocked
+                    ? null
+                    : () => ref
+                          .read(attendanceProvider.notifier)
+                          .setStaffStatus(item.staffId, 'HALF_DAY'),
               ),
               const SizedBox(width: 6),
               _buildStatusBtn(
@@ -434,7 +785,11 @@ class DailyRosterScreen extends ConsumerWidget {
                 statusKey: 'ABSENT',
                 isSelected: item.status == 'ABSENT',
                 activeColor: AppColors.danger,
-                onTap: () => ref.read(attendanceProvider.notifier).setStaffStatus(item.staffId, 'ABSENT'),
+                onTap: isLocked
+                    ? null
+                    : () => ref
+                          .read(attendanceProvider.notifier)
+                          .setStaffStatus(item.staffId, 'ABSENT'),
               ),
               const SizedBox(width: 6),
               _buildStatusBtn(
@@ -442,13 +797,17 @@ class DailyRosterScreen extends ConsumerWidget {
                 statusKey: 'LEAVE',
                 isSelected: item.status == 'LEAVE',
                 activeColor: AppColors.info,
-                onTap: () => ref.read(attendanceProvider.notifier).setStaffStatus(item.staffId, 'LEAVE'),
+                onTap: isLocked
+                    ? null
+                    : () => ref
+                          .read(attendanceProvider.notifier)
+                          .setStaffStatus(item.staffId, 'LEAVE'),
               ),
             ],
           ),
           const SizedBox(height: 12),
 
-          // Overtime Stepper Controls
+          // Overtime Summary & Editable Controls (Admin/Manager only)
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(
@@ -458,45 +817,70 @@ class DailyRosterScreen extends ConsumerWidget {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Row(
-                  children: [
-                    const Icon(Icons.more_time_rounded, size: 16, color: AppColors.purple),
-                    const SizedBox(width: 6),
-                    Text(
-                      'OT: ${item.overtimeHours.toStringAsFixed(1)} hrs',
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.more_time_rounded,
+                            size: 16,
+                            color: AppColors.purple,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            'OT Hours: ${item.overtimeHours.toStringAsFixed(1)} hrs',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.purple,
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (isManagerOrAdmin) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          'OT Payment: ${Formatters.formatCurrency(item.overtimePaymentAmount, showDecimals: true)}',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.successDark,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                if (isManagerOrAdmin)
+                  TextButton.icon(
+                    onPressed: () => _openEditModal(
+                      context,
+                      ref,
+                      item,
+                      selectedDate,
+                      isManagerOrAdmin,
+                    ),
+                    icon: Icon(
+                      isLocked ? Icons.lock_outline : Icons.edit_outlined,
+                      size: 15,
+                    ),
+                    label: Text(
+                      isLocked ? 'Locked' : 'Edit OT',
                       style: const TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
-                        color: AppColors.purple,
                       ),
                     ),
-                  ],
-                ),
-                Row(
-                  children: [
-                    _buildOtChip(
-                      label: '+0.5h',
-                      onTap: () => ref.read(attendanceProvider.notifier).addOvertimeHours(item.staffId, 0.5),
-                    ),
-                    const SizedBox(width: 6),
-                    _buildOtChip(
-                      label: '+1.0h',
-                      onTap: () => ref.read(attendanceProvider.notifier).addOvertimeHours(item.staffId, 1.0),
-                    ),
-                    const SizedBox(width: 6),
-                    _buildOtChip(
-                      label: '+2.0h',
-                      onTap: () => ref.read(attendanceProvider.notifier).addOvertimeHours(item.staffId, 2.0),
-                    ),
-                    if (item.overtimeHours > 0) ...[
-                      const SizedBox(width: 6),
-                      InkWell(
-                        onTap: () => ref.read(attendanceProvider.notifier).addOvertimeHours(item.staffId, -item.overtimeHours),
-                        child: const Icon(Icons.cancel_outlined, size: 18, color: AppColors.danger),
+                    style: TextButton.styleFrom(
+                      backgroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
                       ),
-                    ],
-                  ],
-                ),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -510,7 +894,7 @@ class DailyRosterScreen extends ConsumerWidget {
     required String statusKey,
     required bool isSelected,
     required Color activeColor,
-    required VoidCallback onTap,
+    required VoidCallback? onTap,
   }) {
     return Expanded(
       child: InkWell(
@@ -534,29 +918,6 @@ class DailyRosterScreen extends ConsumerWidget {
               fontWeight: FontWeight.w700,
               color: isSelected ? Colors.white : AppColors.textSecondary,
             ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildOtChip({required String label, required VoidCallback onTap}) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(6),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(6),
-          border: Border.all(color: AppColors.cardBorder),
-        ),
-        child: Text(
-          label,
-          style: const TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
-            color: AppColors.textPrimary,
           ),
         ),
       ),

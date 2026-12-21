@@ -37,7 +37,6 @@ class FactorySystemTests(TestCase):
             designation='Assembler',
             shift=self.shift,
             monthly_salary=Decimal('30000.00'),
-            overtime_rate=Decimal('100.00'),
             status=Staff.Status.ACTIVE
         )
 
@@ -64,7 +63,6 @@ class FactorySystemTests(TestCase):
             'department': self.dept.id,
             'designation': 'Helper',
             'monthly_salary': '20000.00',
-            'overtime_rate': '80.00',
         })
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
@@ -92,8 +90,8 @@ class FactorySystemTests(TestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
     def test_overtime_hours_validation(self):
-        """Overtime cannot be negative or exceed 12 hours"""
-        self.client.force_authenticate(user=self.supervisor)
+        """Overtime cannot be negative or exceed 12 hours (Admin/Manager only)"""
+        self.client.force_authenticate(user=self.manager)
         response = self.client.post('/api/attendance/', {
             'staff': self.staff.id,
             'date': '2026-09-11',
@@ -111,7 +109,7 @@ class FactorySystemTests(TestCase):
         Absent: 2 days (0)
         Paid days: 27 days => Base Payable = 27,000
         OT: 10 hrs * 100 = 1,000
-        Gross: 30,000 + 1,000 = 31,000
+        Gross: 27,000 + 1,000 = 28,000
         Advance: 2,000
         Net: 27,000 + 1,000 - 2,000 = 26,000
         """
@@ -123,9 +121,21 @@ class FactorySystemTests(TestCase):
                 status=Attendance.Status.PRESENT,
                 overtime_hours=Decimal('0.00')
             )
-        # 2 half days with 5 OT hours each (Total 10 OT hours)
-        Attendance.objects.create(staff=self.staff, date=date(2026, 8, 27), status=Attendance.Status.HALF_DAY, overtime_hours=Decimal('5.00'))
-        Attendance.objects.create(staff=self.staff, date=date(2026, 8, 28), status=Attendance.Status.HALF_DAY, overtime_hours=Decimal('5.00'))
+        # 2 half days with 5 OT hours each and editable OT payment totaling 1,000
+        Attendance.objects.create(
+            staff=self.staff,
+            date=date(2026, 8, 27),
+            status=Attendance.Status.HALF_DAY,
+            overtime_hours=Decimal('5.00'),
+            overtime_payment_amount=Decimal('600.00'),
+        )
+        Attendance.objects.create(
+            staff=self.staff,
+            date=date(2026, 8, 28),
+            status=Attendance.Status.HALF_DAY,
+            overtime_hours=Decimal('5.00'),
+            overtime_payment_amount=Decimal('400.00'),
+        )
         # 2 absent days
         Attendance.objects.create(staff=self.staff, date=date(2026, 8, 29), status=Attendance.Status.ABSENT, overtime_hours=Decimal('0.00'))
         Attendance.objects.create(staff=self.staff, date=date(2026, 8, 30), status=Attendance.Status.ABSENT, overtime_hours=Decimal('0.00'))
@@ -142,10 +152,11 @@ class FactorySystemTests(TestCase):
         result = PayrollCalculator.calculate_employee_payroll(self.staff, month=8, year=2026)
 
         self.assertEqual(result['paid_days'], Decimal('27.00'))
+        self.assertEqual(result['base_payable'], Decimal('27000.00'))
         self.assertEqual(result['attendance_deduction'], Decimal('3000.00'))
         self.assertEqual(result['overtime_hours'], Decimal('10.00'))
         self.assertEqual(result['overtime_amount'], Decimal('1000.00'))
-        self.assertEqual(result['gross_salary'], Decimal('31000.00'))
+        self.assertEqual(result['gross_salary'], Decimal('28000.00'))
         self.assertEqual(result['advance_deduction'], Decimal('2000.00'))
         self.assertEqual(result['net_salary'], Decimal('26000.00'))
 

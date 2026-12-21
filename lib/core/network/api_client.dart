@@ -50,11 +50,17 @@ class ApiClient {
     String path, {
     dynamic data,
     Map<String, dynamic>? queryParameters,
+    Map<String, String>? headers,
     T Function(dynamic)? fromJson,
   }) async {
     await updateBaseUrl();
     try {
-      final response = await _dio.post(path, data: data, queryParameters: queryParameters);
+      final response = await _dio.post(
+        path,
+        data: data,
+        queryParameters: queryParameters,
+        options: headers != null ? Options(headers: headers) : null,
+      );
       return _processResponse<T>(response, fromJson);
     } on DioException catch (e) {
       return _processDioError<T>(e);
@@ -71,7 +77,11 @@ class ApiClient {
   }) async {
     await updateBaseUrl();
     try {
-      final response = await _dio.put(path, data: data, queryParameters: queryParameters);
+      final response = await _dio.put(
+        path,
+        data: data,
+        queryParameters: queryParameters,
+      );
       return _processResponse<T>(response, fromJson);
     } on DioException catch (e) {
       return _processDioError<T>(e);
@@ -88,7 +98,11 @@ class ApiClient {
   }) async {
     await updateBaseUrl();
     try {
-      final response = await _dio.patch(path, data: data, queryParameters: queryParameters);
+      final response = await _dio.patch(
+        path,
+        data: data,
+        queryParameters: queryParameters,
+      );
       return _processResponse<T>(response, fromJson);
     } on DioException catch (e) {
       return _processDioError<T>(e);
@@ -104,7 +118,10 @@ class ApiClient {
   }) async {
     await updateBaseUrl();
     try {
-      final response = await _dio.delete(path, queryParameters: queryParameters);
+      final response = await _dio.delete(
+        path,
+        queryParameters: queryParameters,
+      );
       return _processResponse<T>(response, fromJson);
     } on DioException catch (e) {
       return _processDioError<T>(e);
@@ -118,26 +135,31 @@ class ApiClient {
     T Function(dynamic)? fromJson,
   ) {
     final dynamic data = response.data;
+    final statusCode = response.statusCode;
     if (data is Map<String, dynamic>) {
       // If backend returned StandardJSONRenderer wrapper {success, message, data}
       if (data.containsKey('success') || data.containsKey('data')) {
-        return ApiResponse.fromJson(data, fromJson);
+        return ApiResponse.fromJson(data, fromJson, statusCode: statusCode);
       }
       // If direct payload
       return ApiResponse.success(
         fromJson != null ? fromJson(data) : data as T,
+        statusCode: statusCode,
       );
     } else if (data is List) {
       return ApiResponse.success(
         fromJson != null ? fromJson(data) : data as T,
+        statusCode: statusCode,
       );
     }
-    return ApiResponse.success(data as T);
+    return ApiResponse.success(data as T, statusCode: statusCode);
   }
 
   ApiResponse<T> _processDioError<T>(DioException e) {
     String errorMsg = 'Network request failed';
     dynamic errorDetails;
+    final int? statusCode = e.response?.statusCode;
+    bool isRetryable = false;
 
     if (e.response != null && e.response?.data != null) {
       final data = e.response!.data;
@@ -150,9 +172,9 @@ class ApiClient {
         errorDetails = data['errors'] ?? data;
       } else if (data is String) {
         if (data.contains('<!DOCTYPE html>') || data.contains('<html')) {
-          final statusCode = e.response?.statusCode;
           if (statusCode == 404) {
-            errorMsg = 'API endpoint not found (404). Please check backend routes.';
+            errorMsg =
+                'API endpoint not found (404). Please check backend routes.';
           } else if (statusCode == 500) {
             errorMsg = 'Internal server error (500). Check Django logs.';
           } else {
@@ -164,21 +186,32 @@ class ApiClient {
       } else {
         errorMsg = data.toString();
       }
+      isRetryable = statusCode != null && statusCode >= 500;
     } else {
       switch (e.type) {
         case DioExceptionType.connectionTimeout:
         case DioExceptionType.sendTimeout:
         case DioExceptionType.receiveTimeout:
-          errorMsg = 'Connection timed out. Check your server status or network.';
+          errorMsg =
+              'Connection timed out. Check your server status or network.';
+          isRetryable = true;
           break;
         case DioExceptionType.connectionError:
-          errorMsg = 'Cannot connect to server. Ensure Django backend is running at the configured URL.';
+          errorMsg =
+              'Cannot connect to server. Ensure Django backend is running at the configured URL.';
+          isRetryable = true;
           break;
         default:
           errorMsg = e.message ?? 'An unexpected network error occurred';
+          isRetryable = statusCode == null || statusCode >= 500;
       }
     }
 
-    return ApiResponse.error(errorMsg, errors: errorDetails);
+    return ApiResponse.error(
+      errorMsg,
+      errors: errorDetails,
+      statusCode: statusCode,
+      isRetryable: isRetryable,
+    );
   }
 }

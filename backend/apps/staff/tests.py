@@ -1,0 +1,430 @@
+from datetime import date, time
+from decimal import Decimal
+
+from django.test import TestCase
+from rest_framework import status
+from rest_framework.test import APIClient
+
+from apps.accounts.models import User
+from apps.advances.models import AdvanceSalary
+from apps.attendance.models import Attendance
+from apps.departments.models import Department
+from apps.payroll.models import Payroll
+from apps.shifts.models import Shift
+from apps.staff.models import Staff
+
+
+class RoleBasedAccessControlTests(TestCase):
+    COMPENSATION_KEYS = {
+        'monthly_salary',
+        'daily_salary',
+        'hourly_salary',
+        'overtime_rate',
+        'standard_ot_rate_1_5x',
+        'overtime_amount',
+        'salary_type',
+        'active_salary_effective_from',
+        'salary_history',
+    }
+
+    def setUp(self):
+        self.client = APIClient()
+        self.admin = User.objects.create_superuser(
+            username='rbac_admin',
+            password='password123',
+            role=User.Role.ADMIN,
+        )
+        self.manager = User.objects.create_user(
+            username='rbac_manager',
+            password='password123',
+            role=User.Role.MANAGER,
+        )
+        self.supervisor = User.objects.create_user(
+            username='rbac_supervisor',
+            password='password123',
+            role=User.Role.SUPERVISOR,
+        )
+
+        self.dept = Department.objects.create(name='Finishing', description='Finishing')
+        self.shift = Shift.objects.create(name='Day', start_time=time(8, 0), end_time=time(16, 0))
+        self.staff = Staff.objects.create(
+            employee_code='RBAC001',
+            full_name='Meera Devi',
+            phone='9876543210',
+            joining_date=date(2025, 1, 1),
+            department=self.dept,
+            designation='Finisher',
+            shift=self.shift,
+            monthly_salary=Decimal('30000.00'),
+            status=Staff.Status.ACTIVE,
+        )
+        self.attendance = Attendance.objects.create(
+            staff=self.staff,
+            date=date(2026, 9, 10),
+            status=Attendance.Status.PRESENT,
+            overtime_hours=Decimal('2.00'),
+        )
+        self.advance = AdvanceSalary.objects.create(
+            staff=self.staff,
+            amount=Decimal('1500.00'),
+            date=date(2026, 9, 10),
+            status=AdvanceSalary.Status.APPROVED,
+        )
+        self.payroll = Payroll.objects.create(
+            staff=self.staff,
+            month=9,
+            year=2026,
+            base_salary=Decimal('30000.00'),
+            paid_days=Decimal('1.00'),
+            base_payable=Decimal('1000.00'),
+            gross_salary=Decimal('1300.00'),
+            net_salary=Decimal('1300.00'),
+            status=Payroll.Status.DRAFT,
+        )
+
+    def _assert_no_compensation_keys(self, payload):
+        self.assertTrue(
+            self.COMPENSATION_KEYS.isdisjoint(payload.keys()),
+            f"Unexpected compensation fields exposed: {self.COMPENSATION_KEYS.intersection(payload.keys())}",
+        )
+
+    def test_supervisor_cannot_access_staff_compensation_in_list_or_detail(self):
+        self.client.force_authenticate(user=self.supervisor)
+
+        list_res = self.client.get('/api/staff/')
+        self.assertEqual(list_res.status_code, status.HTTP_200_OK)
+        self.assertGreaterEqual(len(list_res.data['results']), 1)
+        self._assert_no_compensation_keys(list_res.data['results'][0])
+
+        detail_res = self.client.get(f'/api/staff/{self.staff.id}/')
+        self.assertEqual(detail_res.status_code, status.HTTP_200_OK)
+        self._assert_no_compensation_keys(detail_res.data)
+
+    def test_supervisor_cannot_access_compensation_in_attendance_or_dashboard_endpoints(self):
+        self.client.force_authenticate(user=self.supervisor)
+
+        roster_res = self.client.get('/api/attendance/daily_roster/?date=2026-09-10')
+        self.assertEqual(roster_res.status_code, status.HTTP_200_OK)
+        self._assert_no_compensation_keys(roster_res.data['roster'][0])
+
+        att_list_res = self.client.get('/api/attendance/?date=2026-09-10')
+        self.assertEqual(att_list_res.status_code, status.HTTP_200_OK)
+        self._assert_no_compensation_keys(att_list_res.data['results'][0])
+
+        att_detail_res = self.client.get(f'/api/attendance/{self.attendance.id}/')
+        self.assertEqual(att_detail_res.status_code, status.HTTP_200_OK)
+        self._assert_no_compensation_keys(att_detail_res.data)
+
+        dash_res = self.client.get('/api/dashboard/kpi/')
+        self.assertEqual(dash_res.status_code, status.HTTP_200_OK)
+        self.assertNotIn('current_month_payroll', dash_res.data)
+
+    def test_supervisor_denied_payroll_advances_and_staff_mutations(self):
+        self.client.force_authenticate(user=self.supervisor)
+
+        self.assertEqual(self.client.get('/api/payroll/').status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(self.client.get(f'/api/payroll/{self.payroll.id}/').status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(self.client.get('/api/payroll/summary/').status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(self.client.post('/api/payroll/generate/', {'month': 9, 'year': 2026}).status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(self.client.post(f'/api/payroll/{self.payroll.id}/finalize/').status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(self.client.post('/api/payroll/finalize_all/', {'month': 9, 'year': 2026}).status_code, status.HTTP_403_FORBIDDEN)
+
+        self.assertEqual(self.client.get('/api/advances/').status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(self.client.get(f'/api/advances/{self.advance.id}/').status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(
+            self.client.post('/api/advances/', {'staff': self.staff.id, 'amount': '500.00', 'date': '2026-09-12'}).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        self.assertEqual(
+            self.client.post('/api/staff/', {'employee_code': 'NEW01'}).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.post(f'/api/staff/{self.staff.id}/deactivate/').status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+    def test_manager_and_admin_positive_compensation_and_role_boundaries(self):
+        # Manager can view staff compensation, payroll, advances, and dashboard financials
+        self.client.force_authenticate(user=self.manager)
+        staff_detail = self.client.get(f'/api/staff/{self.staff.id}/')
+        self.assertEqual(staff_detail.status_code, status.HTTP_200_OK)
+        self.assertEqual(staff_detail.data['monthly_salary'], '30000.00')
+        self.assertEqual(self.client.get('/api/payroll/').status_code, status.HTTP_200_OK)
+        self.assertEqual(self.client.get('/api/advances/').status_code, status.HTTP_200_OK)
+        self.assertIn('current_month_payroll', self.client.get('/api/dashboard/kpi/').data)
+
+        # Manager cannot finalize payroll or manage users (salary edit is tested below)
+        self.assertEqual(self.client.post(f'/api/payroll/{self.payroll.id}/finalize/').status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(self.client.get('/api/users/').status_code, status.HTTP_403_FORBIDDEN)
+
+        # Admin has full access
+        self.client.force_authenticate(user=self.admin)
+        self.assertEqual(self.client.get(f'/api/staff/{self.staff.id}/').status_code, status.HTTP_200_OK)
+        self.assertEqual(self.client.get('/api/users/').status_code, status.HTTP_200_OK)
+
+
+class StaffSalaryEditAndOvertimeRemovalTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.admin = User.objects.create_superuser(
+            username='sal_admin',
+            password='password123',
+            role=User.Role.ADMIN,
+        )
+        self.manager = User.objects.create_user(
+            username='sal_manager',
+            password='password123',
+            role=User.Role.MANAGER,
+        )
+        self.supervisor = User.objects.create_user(
+            username='sal_supervisor',
+            password='password123',
+            role=User.Role.SUPERVISOR,
+        )
+        self.dept = Department.objects.create(name='Kiln', description='Kiln firing')
+        self.shift = Shift.objects.create(name='Day', start_time=time(8, 0), end_time=time(16, 0))
+        self.staff = Staff.objects.create(
+            employee_code='SAL001',
+            full_name='Suresh Kumar',
+            phone='9876500001',
+            joining_date=date(2025, 1, 1),
+            department=self.dept,
+            designation='Kiln Operator',
+            shift=self.shift,
+            monthly_salary=Decimal('30000.00'),
+            status=Staff.Status.ACTIVE,
+        )
+
+    def test_admin_and_manager_can_update_monthly_salary_with_history(self):
+        from apps.staff.models import StaffSalaryHistory
+
+        # Admin updates salary effective 2026-08-01
+        self.client.force_authenticate(user=self.admin)
+        res_admin = self.client.patch(
+            f'/api/staff/{self.staff.id}/',
+            {
+                'monthly_salary': '36000.00',
+                'effective_from': '2026-08-01',
+                'salary_change_reason': 'Annual increment',
+            },
+            format='json',
+        )
+        self.assertEqual(res_admin.status_code, status.HTTP_200_OK)
+
+        detail_after_admin = self.client.get(f'/api/staff/{self.staff.id}/').data
+        self.assertEqual(detail_after_admin['monthly_salary'], '36000.00')
+        self.assertEqual(detail_after_admin['daily_salary'], '1200.00')
+        self.assertEqual(detail_after_admin['hourly_salary'], '150.00')
+        self.assertEqual(detail_after_admin['active_salary_effective_from'], '2026-08-01')
+
+        # Manager updates salary within authorized scope effective 2026-09-01
+        self.client.force_authenticate(user=self.manager)
+        res_mgr = self.client.patch(
+            f'/api/staff/{self.staff.id}/',
+            {
+                'monthly_salary': '45000.00',
+                'effective_from': '2026-09-01',
+            },
+            format='json',
+        )
+        self.assertEqual(res_mgr.status_code, status.HTTP_200_OK)
+        detail_after_mgr = self.client.get(f'/api/staff/{self.staff.id}/').data
+        self.assertEqual(detail_after_mgr['monthly_salary'], '45000.00')
+        self.assertEqual(detail_after_mgr['daily_salary'], '1500.00')
+        self.assertEqual(detail_after_mgr['hourly_salary'], '187.50')
+
+        history = StaffSalaryHistory.objects.filter(staff=self.staff).order_by('effective_from', 'id')
+        self.assertEqual(history.count(), 3)
+        self.assertEqual(history[0].monthly_salary, Decimal('30000.00'))
+        self.assertEqual(history[1].monthly_salary, Decimal('36000.00'))
+        self.assertEqual(history[1].changed_by, self.admin)
+        self.assertEqual(history[1].effective_from, date(2026, 8, 1))
+        self.assertEqual(history[2].monthly_salary, Decimal('45000.00'))
+        self.assertEqual(history[2].changed_by, self.manager)
+        self.assertEqual(history[2].effective_from, date(2026, 9, 1))
+
+    def test_supervisor_and_negative_salary_updates_are_rejected(self):
+        self.client.force_authenticate(user=self.supervisor)
+        sup_res = self.client.patch(
+            f'/api/staff/{self.staff.id}/',
+            {'monthly_salary': '50000.00'},
+            format='json',
+        )
+        self.assertEqual(sup_res.status_code, status.HTTP_403_FORBIDDEN)
+
+        self.client.force_authenticate(user=self.admin)
+        neg_res = self.client.patch(
+            f'/api/staff/{self.staff.id}/',
+            {'monthly_salary': '-100.00'},
+            format='json',
+        )
+        self.assertEqual(neg_res.status_code, status.HTTP_400_BAD_REQUEST)
+
+        self.staff.refresh_from_db()
+        self.assertEqual(self.staff.monthly_salary, Decimal('30000.00'))
+
+    def test_salary_update_preserves_finalized_payroll_and_recalculates_draft_payroll(self):
+        from apps.payroll.services import PayrollCalculator
+
+        # July 2026: finalized at 30000
+        Attendance.objects.create(staff=self.staff, date=date(2026, 7, 1), status=Attendance.Status.PRESENT)
+        july_pay = PayrollCalculator.generate_monthly_payroll(month=7, year=2026)[0][0]
+        PayrollCalculator.finalize_payroll_record(july_pay)
+
+        # August 2026: still DRAFT, generated initially at 30000
+        Attendance.objects.create(staff=self.staff, date=date(2026, 8, 1), status=Attendance.Status.PRESENT)
+        aug_pay = PayrollCalculator.generate_monthly_payroll(month=8, year=2026)[0][0]
+        self.assertEqual(aug_pay.base_salary, Decimal('30000.00'))
+        self.assertEqual(aug_pay.base_payable, Decimal('1000.00'))
+
+        self.client.force_authenticate(user=self.admin)
+
+        # Backdating into/before finalized July must be rejected
+        bad_backdate = self.client.patch(
+            f'/api/staff/{self.staff.id}/',
+            {'monthly_salary': '45000.00', 'effective_from': '2026-07-15'},
+            format='json',
+        )
+        self.assertEqual(bad_backdate.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Effective 2026-08-01 updates August DRAFT payroll cleanly while July FINALIZED remains untouched
+        ok_res = self.client.patch(
+            f'/api/staff/{self.staff.id}/',
+            {'monthly_salary': '45000.00', 'effective_from': '2026-08-01'},
+            format='json',
+        )
+        self.assertEqual(ok_res.status_code, status.HTTP_200_OK)
+
+        july_pay.refresh_from_db()
+        aug_pay.refresh_from_db()
+        self.assertEqual(july_pay.status, Payroll.Status.FINALIZED)
+        self.assertEqual(july_pay.base_salary, Decimal('30000.00'))
+        self.assertEqual(july_pay.base_payable, Decimal('1000.00'))
+        self.assertEqual(aug_pay.status, Payroll.Status.DRAFT)
+        self.assertEqual(aug_pay.base_salary, Decimal('45000.00'))
+        self.assertEqual(aug_pay.base_payable, Decimal('1500.00'))
+
+    def test_overtime_rate_completely_absent_from_models_and_api_responses(self):
+        from apps.payroll.services import PayrollCalculator
+
+        self.assertFalse(hasattr(self.staff, 'overtime_rate'))
+        self.assertFalse(hasattr(self.staff, 'standard_ot_rate_1_5x'))
+
+        att = Attendance.objects.create(
+            staff=self.staff,
+            date=date(2026, 9, 5),
+            status=Attendance.Status.PRESENT,
+            overtime_hours=Decimal('2.00'),
+            overtime_payment_amount=Decimal('250.00'),
+        )
+        payroll = PayrollCalculator.generate_monthly_payroll(month=9, year=2026)[0][0]
+        self.assertFalse(hasattr(payroll, 'overtime_rate'))
+
+        self.client.force_authenticate(user=self.admin)
+        for url in [
+            '/api/staff/',
+            f'/api/staff/{self.staff.id}/',
+            '/api/attendance/?date=2026-09-05',
+            f'/api/attendance/{att.id}/',
+            '/api/attendance/daily_roster/?date=2026-09-05',
+            '/api/payroll/?month=9&year=2026',
+            f'/api/payroll/{payroll.id}/',
+        ]:
+            res = self.client.get(url)
+            self.assertEqual(res.status_code, status.HTTP_200_OK, url)
+            text = str(res.data)
+            self.assertNotIn('overtime_rate', text, f'overtime_rate leaked in {url}')
+            self.assertNotIn('standard_ot_rate_1_5x', text, f'standard_ot_rate_1_5x leaked in {url}')
+
+
+class LegacyOvertimeMigrationTests(TestCase):
+    """
+    Verifies the staff.0003 data migration function directly against historical app state:
+    - Open-payroll legacy attendance gets materialized as hours * overtime_rate
+    - Finalized historical attendance/payroll remains untouched
+    """
+
+    def test_migration_materializes_open_attendance_and_preserves_finalized_payroll(self):
+        import importlib
+        from django.apps import apps
+        from django.db import connection
+
+        mig = importlib.import_module('apps.staff.migrations.0003_staffsalaryhistory_and_more')
+
+        class _FakeStaffRow:
+            def __init__(self, id, monthly_salary, joining_date, overtime_rate):
+                self.id = id
+                self.monthly_salary = monthly_salary
+                self.joining_date = joining_date
+                self.overtime_rate = overtime_rate
+
+        class _FakeAttRow:
+            def __init__(self, id, staff, dt, hours, pay):
+                self.id = id
+                self.staff = staff
+                self.staff_id = staff.id
+                self.date = dt
+                self.overtime_hours = hours
+                self.overtime_payment_amount = pay
+                self.saved_fields = None
+
+            def save(self, update_fields=None):
+                self.saved_fields = update_fields
+
+        s = _FakeStaffRow(1, Decimal('30000.00'), date(2025, 1, 1), Decimal('150.00'))
+        open_att = _FakeAttRow(10, s, date(2026, 9, 5), Decimal('2.00'), Decimal('0.00'))
+        fin_att = _FakeAttRow(11, s, date(2026, 8, 5), Decimal('2.00'), Decimal('0.00'))
+
+        created_history = []
+
+        class _QS:
+            def __init__(self, items):
+                self._items = items
+            def all(self):
+                return self
+            def order_by(self, *args):
+                return self._items
+            def filter(self, *args, **kwargs):
+                return self
+            def select_related(self, *args):
+                return self
+            def values_list(self, *args, **kwargs):
+                return self._items
+            def exists(self):
+                return False
+
+        class _FakeApps:
+            @staticmethod
+            def get_model(app_label, model_name):
+                if model_name == 'Staff':
+                    class _M:
+                        objects = _QS([s])
+                    return _M
+                if model_name == 'StaffSalaryHistory':
+                    class _H:
+                        objects = _QS([])
+                        @staticmethod
+                        def create(**kwargs):
+                            created_history.append(kwargs)
+                    _H.objects.create = _H.create
+                    return _H
+                if model_name == 'Attendance':
+                    class _A:
+                        objects = _QS([open_att, fin_att])
+                    return _A
+                if model_name == 'Payroll':
+                    class _P:
+                        objects = _QS([(1, 2026, 8)])
+                    return _P
+                return apps.get_model(app_label, model_name)
+
+        mig.migrate_salary_history_and_legacy_overtime(_FakeApps(), connection.schema_editor())
+
+        self.assertEqual(len(created_history), 1)
+        self.assertEqual(created_history[0]['monthly_salary'], Decimal('30000.00'))
+        self.assertEqual(open_att.overtime_payment_amount, Decimal('300.00'))
+        self.assertEqual(open_att.saved_fields, ['overtime_payment_amount'])
+        self.assertEqual(fin_att.overtime_payment_amount, Decimal('0.00'))
+        self.assertIsNone(fin_att.saved_fields)

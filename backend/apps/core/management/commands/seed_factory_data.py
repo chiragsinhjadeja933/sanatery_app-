@@ -1,7 +1,9 @@
-from django.core.management.base import BaseCommand
+from django.conf import settings
+from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 from datetime import date, time, timedelta
 from decimal import Decimal
+import os
 import random
 
 from apps.accounts.models import User
@@ -13,16 +15,19 @@ from apps.advances.models import AdvanceSalary
 from apps.payroll.services import PayrollCalculator
 
 class Command(BaseCommand):
-    help = 'Seeds initial departments, shifts, staff, users, and realistic attendance/advance data for testing.'
+    help = 'Seeds non-production local development departments, shifts, staff, users, and sample records.'
 
     def handle(self, *args, **options):
-        self.stdout.write("--- Starting Factory Data Seeding ---")
+        if not settings.DEBUG:
+            raise CommandError('seed_factory_data is restricted to local development (DJANGO_DEBUG=True).')
 
-        # 1. Create Default Users for each role
+        self.stdout.write("--- Starting Non-Production Development Data Seeding ---")
+
+        # 1. Create Non-Production Local Fixture Users (override passwords via env vars if desired)
         users_data = [
-            ('admin', 'admin123', User.Role.ADMIN, 'System Admin', '9876543210', True),
-            ('manager', 'manager123', User.Role.MANAGER, 'Factory Manager', '9876543211', False),
-            ('supervisor', 'supervisor123', User.Role.SUPERVISOR, 'Floor Supervisor', '9876543212', False),
+            ('admin', os.getenv('SEED_ADMIN_PASSWORD', 'admin123'), User.Role.ADMIN, 'System Admin', '9876543210', True),
+            ('manager', os.getenv('SEED_MANAGER_PASSWORD', 'manager123'), User.Role.MANAGER, 'Factory Manager', '9876543211', False),
+            ('supervisor', os.getenv('SEED_SUPERVISOR_PASSWORD', 'supervisor123'), User.Role.SUPERVISOR, 'Floor Supervisor', '9876543212', False),
         ]
 
         for username, password, role, name, phone, is_super in users_data:
@@ -40,7 +45,7 @@ class Command(BaseCommand):
             if created:
                 user.set_password(password)
                 user.save()
-                self.stdout.write(self.style.SUCCESS(f"Created user: {username} (Role: {role}, Pass: {password})"))
+                self.stdout.write(self.style.SUCCESS(f"Created local fixture user: {username} (Role: {role})"))
             else:
                 self.stdout.write(f"User {username} already exists.")
 
@@ -78,16 +83,16 @@ class Command(BaseCommand):
 
         # 4. Create Staff Members
         staff_data = [
-            ("EMP001", "Rahul Patel", "9876500001", date(2024, 1, 15), "Production", "Senior Operator", "Morning Shift", Decimal("32000.00"), Decimal("150.00")),
-            ("EMP002", "Amit Sharma", "9876500002", date(2024, 2, 1), "Packaging", "Packer Lead", "Morning Shift", Decimal("25000.00"), Decimal("100.00")),
-            ("EMP003", "Priya Verma", "9876500003", date(2024, 3, 10), "Quality Control", "QC Inspector", "Evening Shift", Decimal("28000.00"), Decimal("120.00")),
-            ("EMP004", "Suresh Kumar", "9876500004", date(2024, 4, 5), "Maintenance", "Electrician", "Morning Shift", Decimal("30000.00"), Decimal("130.00")),
-            ("EMP005", "Ramesh Joshi", "9876500005", date(2024, 5, 20), "Warehouse", "Forklift Driver", "Evening Shift", Decimal("26000.00"), Decimal("110.00")),
-            ("EMP006", "Vikram Singh", "9876500006", date(2024, 6, 12), "Production", "Helper", "Night Shift", Decimal("20000.00"), Decimal("90.00")),
+            ("EMP001", "Rahul Patel", "9876500001", date(2024, 1, 15), "Production", "Senior Operator", "Morning Shift", Decimal("32000.00")),
+            ("EMP002", "Amit Sharma", "9876500002", date(2024, 2, 1), "Packaging", "Packer Lead", "Morning Shift", Decimal("25000.00")),
+            ("EMP003", "Priya Verma", "9876500003", date(2024, 3, 10), "Quality Control", "QC Inspector", "Evening Shift", Decimal("28000.00")),
+            ("EMP004", "Suresh Kumar", "9876500004", date(2024, 4, 5), "Maintenance", "Electrician", "Morning Shift", Decimal("30000.00")),
+            ("EMP005", "Ramesh Joshi", "9876500005", date(2024, 5, 20), "Warehouse", "Forklift Driver", "Evening Shift", Decimal("26000.00")),
+            ("EMP006", "Vikram Singh", "9876500006", date(2024, 6, 12), "Production", "Helper", "Night Shift", Decimal("20000.00")),
         ]
 
         created_staff = []
-        for code, name, phone, jdate, dept_name, desig, s_name, salary, ot_rate in staff_data:
+        for code, name, phone, jdate, dept_name, desig, s_name, salary in staff_data:
             staff, created = Staff.objects.get_or_create(
                 employee_code=code,
                 defaults={
@@ -98,7 +103,6 @@ class Command(BaseCommand):
                     'designation': desig,
                     'shift': shift_objs[s_name],
                     'monthly_salary': salary,
-                    'overtime_rate': ot_rate,
                     'status': Staff.Status.ACTIVE
                 }
             )

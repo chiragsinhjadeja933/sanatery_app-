@@ -59,29 +59,43 @@ class UserNotifier extends StateNotifier<UserState> {
     }
   }
 
-  Future<bool> createUser({
-    required String username,
-    required String password,
+  Future<({bool ok, String message})> createUser({
+    required String fullName,
+    required String email,
     required String role,
-    required String firstName,
-    required String lastName,
-    required String phone,
-    String? email,
+    String phone = '',
+    String? firebaseUid,
   }) async {
     final response = await _repository.createUser(
-      username: username,
-      password: password,
-      role: role,
-      firstName: firstName,
-      lastName: lastName,
-      phone: phone,
+      fullName: fullName,
       email: email,
+      role: role,
+      phone: phone,
+      firebaseUid: firebaseUid,
     );
     if (response.success) {
       await fetchUsers();
-      return true;
+      return (ok: true, message: 'User account created successfully.');
     }
-    return false;
+    return (ok: false, message: response.message);
+  }
+
+  Future<({bool ok, String message})> updateRole(int id, String role) async {
+    final response = await _repository.updateUserRole(id: id, role: role);
+    if (response.success) {
+      await fetchUsers();
+      return (ok: true, message: response.message);
+    }
+    return (ok: false, message: response.message);
+  }
+
+  Future<({bool ok, String message})> setUserActive(int id, bool active) async {
+    final response = await _repository.setUserActive(id: id, active: active);
+    if (response.success) {
+      await fetchUsers();
+      return (ok: true, message: response.message);
+    }
+    return (ok: false, message: response.message);
   }
 
   Future<bool> updateUser(int id, Map<String, dynamic> data) async {

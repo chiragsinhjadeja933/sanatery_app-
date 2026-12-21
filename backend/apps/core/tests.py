@@ -1,5 +1,6 @@
+from unittest.mock import patch
+
 from django.test import TestCase
-from django.urls import reverse
 from rest_framework.test import APIClient
 from rest_framework import status
 from decimal import Decimal
@@ -19,7 +20,14 @@ class FactorySystemTests(TestCase):
         self.client = APIClient()
 
         # Users
-        self.admin = User.objects.create_superuser(username='test_admin', password='password123', role=User.Role.ADMIN)
+        self.admin = User.objects.create_superuser(
+            username='test_admin',
+            password='password123',
+            role=User.Role.ADMIN,
+            firebase_uid='core-test-admin-uid',
+            email='core_admin@sanatery.test',
+            account_status=User.AccountStatus.ACTIVE,
+        )
         self.manager = User.objects.create_user(username='test_manager', password='password123', role=User.Role.MANAGER)
         self.employee = User.objects.create_user(username='test_user', password='password123', role=User.Role.USER)
 
@@ -40,16 +48,20 @@ class FactorySystemTests(TestCase):
             status=Staff.Status.ACTIVE
         )
 
-    def test_login_and_token_generation(self):
-        """Verify JWT login returns token and user payload"""
-        response = self.client.post('/api/auth/login/', {
-            'username': 'test_admin',
-            'password': 'password123'
-        })
+    @patch('apps.accounts.authentication.verify_firebase_id_token')
+    def test_login_and_token_generation(self, mock_verify):
+        """Verify Firebase-authenticated login returns active user profile"""
+        mock_verify.return_value = {
+            'uid': 'core-test-admin-uid',
+            'email': 'core_admin@sanatery.test',
+        }
+        response = self.client.post(
+            '/api/auth/login/',
+            HTTP_AUTHORIZATION='Bearer valid-firebase-token',
+        )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        # response.data contains 'access' and 'user' directly
         data = response.data.get('data', response.data)
-        self.assertIn('access', data)
+        self.assertIn('user', data)
         self.assertEqual(data['user']['role'], 'ADMIN')
 
     def test_duplicate_employee_code_rejection(self):

@@ -5,6 +5,7 @@ import '../../../core/widgets/empty_state_view.dart';
 import '../../../core/widgets/error_view.dart';
 import '../../../core/widgets/status_badge.dart';
 import '../../auth/providers/auth_provider.dart';
+import '../../auth/views/manager_add_user_screen.dart';
 import '../../departments/providers/department_provider.dart';
 import '../models/staff_model.dart';
 import '../providers/staff_provider.dart';
@@ -26,6 +27,19 @@ class StaffListScreen extends ConsumerWidget {
       appBar: AppBar(
         title: const Text('Staff Directory'),
         actions: [
+          if (isManagerOrAdmin)
+            IconButton(
+              tooltip: 'Add User & Staff',
+              icon: const Icon(Icons.person_add_alt_1_outlined),
+              onPressed: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const ManagerAddUserScreen(),
+                  ),
+                );
+              },
+            ),
           IconButton(
             icon: const Icon(Icons.refresh),
             onPressed: () => ref.read(staffProvider.notifier).fetchStaffList(),

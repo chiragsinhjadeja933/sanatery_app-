@@ -62,3 +62,10 @@ backend/.env.*
 *.secret
 *secret*.json
 staticfiles/
+
+# Firebase Admin / Secrets (never commit credentials)
+*firebase-adminsdk*.json
+serviceAccountKey.json
+backend/secrets/
+*.pem
+*.key

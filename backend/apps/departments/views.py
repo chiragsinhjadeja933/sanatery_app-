@@ -1,12 +1,12 @@
-from rest_framework import viewsets, permissions
-from apps.core.permissions import IsAdminRole
+from rest_framework import viewsets
+from apps.core.permissions import IsAdminRole, IsUserRoleOrAbove
 from .models import Department
 from .serializers import DepartmentSerializer
 
 class DepartmentViewSet(viewsets.ModelViewSet):
     """
     Department CRUD ViewSet.
-    - All authenticated users can list/retrieve departments.
+    - All operational active users can list/retrieve departments.
     - Only ADMIN can create, update, or delete departments.
     """
     queryset = Department.objects.all().order_by('name')
@@ -14,7 +14,7 @@ class DepartmentViewSet(viewsets.ModelViewSet):
 
     def get_permissions(self):
         if self.action in ['list', 'retrieve']:
-            return [permissions.IsAuthenticated()]
+            return [IsUserRoleOrAbove()]
         return [IsAdminRole()]
 
     def get_queryset(self):

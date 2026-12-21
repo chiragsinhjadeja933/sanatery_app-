@@ -1,0 +1,48 @@
+{
+  "project_info": {
+    "project_number": "953650844144",
+    "project_id": "sanatery-app",
+    "storage_bucket": "sanatery-app.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:953650844144:android:5f3b776030d3807c1fcd35",
+        "android_client_info": {
+          "package_name": "com.example.sanatery_app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBfMInLozCmJtDGo7ZYlrXpqcYryjc9fcA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:953650844144:android:9fe2b1c5dd6890981fcd35",
+        "android_client_info": {
+          "package_name": "com.sanitaryware.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBfMInLozCmJtDGo7ZYlrXpqcYryjc9fcA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

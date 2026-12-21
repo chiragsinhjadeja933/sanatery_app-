@@ -30,14 +30,41 @@ class ApiClient {
     _dio.options.baseUrl = baseUrl.endsWith('/') ? baseUrl : '$baseUrl/';
   }
 
+  Options _buildOptions({
+    Map<String, String>? extraHeaders,
+    String? overrideToken,
+    bool skipAuthRefresh = false,
+  }) {
+    final headers = <String, dynamic>{};
+    if (extraHeaders != null && extraHeaders.isNotEmpty) {
+      headers.addAll(extraHeaders);
+    }
+    if (overrideToken != null && overrideToken.isNotEmpty) {
+      headers['Authorization'] = 'Bearer $overrideToken';
+    }
+    return Options(
+      headers: headers.isEmpty ? null : headers,
+      extra: {'_skipAuthRefresh': skipAuthRefresh},
+    );
+  }
+
   Future<ApiResponse<T>> get<T>(
     String path, {
     Map<String, dynamic>? queryParameters,
     T Function(dynamic)? fromJson,
+    String? overrideToken,
+    bool skipAuthRefresh = false,
   }) async {
     await updateBaseUrl();
     try {
-      final response = await _dio.get(path, queryParameters: queryParameters);
+      final response = await _dio.get(
+        path,
+        queryParameters: queryParameters,
+        options: _buildOptions(
+          overrideToken: overrideToken,
+          skipAuthRefresh: skipAuthRefresh,
+        ),
+      );
       return _processResponse<T>(response, fromJson);
     } on DioException catch (e) {
       return _processDioError<T>(e);
@@ -52,6 +79,8 @@ class ApiClient {
     Map<String, dynamic>? queryParameters,
     Map<String, String>? headers,
     T Function(dynamic)? fromJson,
+    String? overrideToken,
+    bool skipAuthRefresh = false,
   }) async {
     await updateBaseUrl();
     try {
@@ -59,7 +88,11 @@ class ApiClient {
         path,
         data: data,
         queryParameters: queryParameters,
-        options: headers != null ? Options(headers: headers) : null,
+        options: _buildOptions(
+          extraHeaders: headers,
+          overrideToken: overrideToken,
+          skipAuthRefresh: skipAuthRefresh,
+        ),
       );
       return _processResponse<T>(response, fromJson);
     } on DioException catch (e) {
@@ -74,6 +107,7 @@ class ApiClient {
     dynamic data,
     Map<String, dynamic>? queryParameters,
     T Function(dynamic)? fromJson,
+    String? overrideToken,
   }) async {
     await updateBaseUrl();
     try {
@@ -81,6 +115,7 @@ class ApiClient {
         path,
         data: data,
         queryParameters: queryParameters,
+        options: _buildOptions(overrideToken: overrideToken),
       );
       return _processResponse<T>(response, fromJson);
     } on DioException catch (e) {
@@ -95,6 +130,7 @@ class ApiClient {
     dynamic data,
     Map<String, dynamic>? queryParameters,
     T Function(dynamic)? fromJson,
+    String? overrideToken,
   }) async {
     await updateBaseUrl();
     try {
@@ -102,6 +138,7 @@ class ApiClient {
         path,
         data: data,
         queryParameters: queryParameters,
+        options: _buildOptions(overrideToken: overrideToken),
       );
       return _processResponse<T>(response, fromJson);
     } on DioException catch (e) {
@@ -115,12 +152,14 @@ class ApiClient {
     String path, {
     Map<String, dynamic>? queryParameters,
     T Function(dynamic)? fromJson,
+    String? overrideToken,
   }) async {
     await updateBaseUrl();
     try {
       final response = await _dio.delete(
         path,
         queryParameters: queryParameters,
+        options: _buildOptions(overrideToken: overrideToken),
       );
       return _processResponse<T>(response, fromJson);
     } on DioException catch (e) {
@@ -137,11 +176,9 @@ class ApiClient {
     final dynamic data = response.data;
     final statusCode = response.statusCode;
     if (data is Map<String, dynamic>) {
-      // If backend returned StandardJSONRenderer wrapper {success, message, data}
       if (data.containsKey('success') || data.containsKey('data')) {
         return ApiResponse.fromJson(data, fromJson, statusCode: statusCode);
       }
-      // If direct payload
       return ApiResponse.success(
         fromJson != null ? fromJson(data) : data as T,
         statusCode: statusCode,
@@ -157,19 +194,25 @@ class ApiClient {
 
   ApiResponse<T> _processDioError<T>(DioException e) {
     String errorMsg = 'Network request failed';
+    String? errorCode;
     dynamic errorDetails;
+    dynamic rawDataPayload;
     final int? statusCode = e.response?.statusCode;
     bool isRetryable = false;
 
     if (e.response != null && e.response?.data != null) {
       final data = e.response!.data;
       if (data is Map<String, dynamic>) {
+        if (data['code'] != null) {
+          errorCode = data['code'].toString();
+        }
         if (data['message'] != null) {
           errorMsg = data['message'].toString();
         } else if (data['detail'] != null) {
           errorMsg = data['detail'].toString();
         }
         errorDetails = data['errors'] ?? data;
+        rawDataPayload = data['data'];
       } else if (data is String) {
         if (data.contains('<!DOCTYPE html>') || data.contains('<html')) {
           if (statusCode == 404) {
@@ -209,8 +252,10 @@ class ApiClient {
 
     return ApiResponse.error(
       errorMsg,
+      code: errorCode,
       errors: errorDetails,
       statusCode: statusCode,
+      data: rawDataPayload is T ? rawDataPayload : null,
       isRetryable: isRetryable,
     );
   }

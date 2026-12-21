@@ -27,6 +27,7 @@ class _FlutterSecureKeyValueStore implements SecureKeyValueStore {
 }
 
 class TokenStorage {
+  static const String _keyIdToken = 'firebase_id_token';
   static const String _keyAccessToken = 'access_token';
   static const String _keyRefreshToken = 'refresh_token';
   static const String _keyUserData = 'user_data';
@@ -71,13 +72,26 @@ class TokenStorage {
   static Future<void> _removeLegacyPlaintextKeys() async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_keyIdToken);
       await prefs.remove(_keyAccessToken);
       await prefs.remove(_keyRefreshToken);
       await prefs.remove(_keyUserData);
     } catch (_) {}
   }
 
-  // Tokens (stored exclusively in platform-backed secure storage)
+  // Firebase ID Token (stored exclusively in platform-backed secure storage)
+  static Future<void> saveIdToken(String idToken) async {
+    await _safeWriteSecure(_keyIdToken, idToken);
+    await _removeLegacyPlaintextKeys();
+  }
+
+  static Future<String?> getIdToken() async {
+    final token = await _safeReadSecure(_keyIdToken);
+    if (token == null || token.isEmpty) return null;
+    return token;
+  }
+
+  // Compatibility helpers retained for existing unit tests
   static Future<void> saveTokens({
     required String accessToken,
     required String refreshToken,
@@ -88,6 +102,8 @@ class TokenStorage {
   }
 
   static Future<String?> getAccessToken() async {
+    final idToken = await getIdToken();
+    if (idToken != null) return idToken;
     final token = await _safeReadSecure(_keyAccessToken);
     if (token == null || token.isEmpty) return null;
     return token;
@@ -104,7 +120,7 @@ class TokenStorage {
     return token != null && token.isNotEmpty;
   }
 
-  // User Profile (stored in secure storage to avoid exposing operator role/metadata in plaintext prefs)
+  // User Profile (stored in secure storage)
   static Future<void> saveUser(Map<String, dynamic> userMap) async {
     await _safeWriteSecure(_keyUserData, jsonEncode(userMap));
   }
@@ -142,6 +158,7 @@ class TokenStorage {
 
   // Clear session on logout while retaining non-sensitive server URL and offline queue
   static Future<void> clearAll() async {
+    await _safeDeleteSecure(_keyIdToken);
     await _safeDeleteSecure(_keyAccessToken);
     await _safeDeleteSecure(_keyRefreshToken);
     await _safeDeleteSecure(_keyUserData);

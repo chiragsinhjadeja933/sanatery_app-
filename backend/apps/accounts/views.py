@@ -1,34 +1,702 @@
-from rest_framework import viewsets, permissions, status
-from rest_framework.views import APIView
-from rest_framework.response import Response
-from rest_framework_simplejwt.views import TokenObtainPairView
-from apps.core.permissions import IsAdminRole
-from .models import User
-from .serializers import (
-    CustomTokenObtainPairSerializer,
-    UserSerializer,
-    UserCreateUpdateSerializer
-)
+import logging
 
-class CustomLoginView(TokenObtainPairView):
-    serializer_class = CustomTokenObtainPairSerializer
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import IntegrityError, transaction
+from django.utils import timezone
+from rest_framework import permissions, status, viewsets
+from rest_framework.decorators import action
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from apps.core.permissions import IsAdminRole
+from .authentication import (
+    FirebaseAuthentication,
+    PendingOrActiveFirebaseAuthentication,
+    RegistrationInitFirebaseAuthentication,
+)
+from .firebase_service import (
+    FirebaseNotConfiguredError,
+    FirebaseServiceError,
+    get_firebase_user,
+    revoke_firebase_refresh_tokens,
+    sync_firebase_email_verified,
+)
+from .models import User
+from .otp_service import (
+    EmailDeliveryFailedError,
+    EmailDeliveryNotConfiguredError,
+    OTPCooldownError,
+    OTPRateLimitError,
+    OTPServiceError,
+    OTPVerificationError,
+    is_email_delivery_configured,
+    issue_email_otp,
+    verify_email_otp,
+)
+from .serializers import (
+    AdminUserCreateSerializer,
+    AdminUserUpdateSerializer,
+    EmailOTPVerifySerializer,
+    PhoneSyncSerializer,
+    RegisterInitSerializer,
+    RoleUpdateSerializer,
+    SelfProfileUpdateSerializer,
+    UserSerializer,
+    _generate_unique_username,
+)
+from .throttles import AuthRateThrottle, OTPRequestThrottle, OTPVerifyThrottle
+from .validators import normalize_email, normalize_phone_e164, split_full_name
+
+logger = logging.getLogger(__name__)
+
+
+def _client_ip(request) -> str | None:
+    xff = request.META.get('HTTP_X_FORWARDED_FOR')
+    if xff:
+        return xff.split(',')[0].strip()
+    return request.META.get('REMOTE_ADDR')
+
+
+def _error(message: str, http_status: int, code: str = '', errors: dict | None = None) -> Response:
+    payload: dict = {
+        'success': False,
+        'message': message,
+        'errors': errors or ({'code': code} if code else {}),
+    }
+    if code:
+        payload['code'] = code
+    return Response(payload, status=http_status)
+
+
+def _success(message: str, data: dict | list | None = None, http_status: int = status.HTTP_200_OK) -> Response:
+    return Response(
+        {
+            'success': True,
+            'message': message,
+            'data': data,
+        },
+        status=http_status,
+    )
+
+
+def _activate_if_fully_verified(user: User) -> bool:
+    """Activates a PENDING_VERIFICATION user once both email and phone are verified."""
+    if (
+        user.account_status == User.AccountStatus.PENDING_VERIFICATION
+        and user.email_verified
+        and user.phone_verified
+    ):
+        user.account_status = User.AccountStatus.ACTIVE
+        user.is_active = True
+        user.save(update_fields=['account_status', 'is_active', 'updated_at'])
+        return True
+    return False
+
+
+class RegisterInitView(APIView):
+    """
+    POST /api/auth/register/init/
+    Initializes or resumes a pending user profile linked to the verified Firebase UID
+    and sends a 6-digit email verification OTP via Django email backend.
+    Role is strictly forced to SUPERVISOR for public registration.
+    """
+
+    authentication_classes = [RegistrationInitFirebaseAuthentication]
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = [AuthRateThrottle, OTPRequestThrottle]
+
+    def post(self, request):
+        claims = getattr(request, 'firebase_claims', None)
+        if not claims:
+            return _error(
+                'Authentication token is required.',
+                status.HTTP_401_UNAUTHORIZED,
+                code='authentication_required',
+            )
+
+        firebase_uid = claims['uid']
+        token_email_raw = claims.get('email') or ''
+        try:
+            token_email = normalize_email(token_email_raw) if token_email_raw else ''
+        except DjangoValidationError:
+            return _error('Invalid email address in authentication token.', status.HTTP_400_BAD_REQUEST)
+
+        serializer = RegisterInitSerializer(data=request.data)
+        if not serializer.is_valid():
+            return _error(
+                'Please check your registration details.',
+                status.HTTP_400_BAD_REQUEST,
+                code='validation_error',
+                errors=serializer.errors,
+            )
+
+        full_name = serializer.validated_data['full_name']
+        phone = serializer.validated_data['phone']
+        submitted_email = serializer.validated_data.get('email') or ''
+
+        email = token_email or submitted_email
+        if not email:
+            return _error('A verified email address is required to register.', status.HTTP_400_BAD_REQUEST)
+        if token_email and submitted_email and token_email != submitted_email:
+            return _error(
+                'Email address does not match your authenticated account.',
+                status.HTTP_400_BAD_REQUEST,
+                code='email_mismatch',
+            )
+
+        # Reject duplicate email/phone owned by a different user
+        existing_by_uid = User.objects.filter(firebase_uid=firebase_uid).first()
+        if existing_by_uid is not None:
+            if existing_by_uid.account_status == User.AccountStatus.DISABLED:
+                return _error(
+                    'This account has been disabled. Please contact your administrator.',
+                    status.HTTP_403_FORBIDDEN,
+                    code='account_disabled',
+                )
+            if existing_by_uid.account_status == User.AccountStatus.ACTIVE:
+                return _success(
+                    'Account is already registered and active.',
+                    data={'user': UserSerializer(existing_by_uid).data, 'otp_sent': False},
+                )
+
+        dup_email_qs = User.objects.filter(email=email)
+        dup_phone_qs = User.objects.filter(phone=phone)
+        if existing_by_uid is not None:
+            dup_email_qs = dup_email_qs.exclude(pk=existing_by_uid.pk)
+            dup_phone_qs = dup_phone_qs.exclude(pk=existing_by_uid.pk)
+
+        if dup_email_qs.exists():
+            return _error(
+                'Unable to complete registration with this email address. Try signing in instead.',
+                status.HTTP_409_CONFLICT,
+                code='email_already_registered',
+            )
+        if dup_phone_qs.exists():
+            return _error(
+                'This phone number is already associated with another account.',
+                status.HTTP_409_CONFLICT,
+                code='phone_already_registered',
+            )
+
+        first_name, last_name = split_full_name(full_name)
+
+        try:
+            with transaction.atomic():
+                if existing_by_uid is None:
+                    user = User(
+                        firebase_uid=firebase_uid,
+                        username=_generate_unique_username(email),
+                        email=email,
+                        full_name=full_name,
+                        first_name=first_name,
+                        last_name=last_name,
+                        phone=phone,
+                        # Public registration NEVER allows choosing ADMIN/MANAGER
+                        role=User.Role.SUPERVISOR,
+                        email_verified=False,
+                        phone_verified=False,
+                        account_status=User.AccountStatus.PENDING_VERIFICATION,
+                        is_active=False,
+                    )
+                    user.set_unusable_password()
+                    user.save()
+                else:
+                    user = existing_by_uid
+                    user.full_name = full_name
+                    user.first_name = first_name
+                    user.last_name = last_name
+                    if not user.phone_verified:
+                        user.phone = phone
+                    user.email = email
+                    user.save(update_fields=['full_name', 'first_name', 'last_name', 'phone', 'email', 'updated_at'])
+        except IntegrityError:
+            return _error(
+                'An account with these details already exists.',
+                status.HTTP_409_CONFLICT,
+                code='duplicate_account',
+            )
+
+        # Dispatch email OTP if email is not yet verified
+        otp_sent = False
+        otp_meta: dict = {}
+        otp_message = 'Registration initialized. Please verify your email address.'
+        http_status = status.HTTP_201_CREATED if existing_by_uid is None else status.HTTP_200_OK
+
+        if not user.email_verified:
+            try:
+                otp_meta = issue_email_otp(user, ip_address=_client_ip(request))
+                otp_sent = True
+                otp_message = 'Registration initialized. A 6-digit verification code has been sent to your email.'
+            except EmailDeliveryNotConfiguredError as exc:
+                return Response(
+                    {
+                        'success': False,
+                        'code': 'email_service_not_configured',
+                        'message': str(exc),
+                        'data': {
+                            'user': UserSerializer(user).data,
+                            'otp_sent': False,
+                            'email_service_configured': False,
+                        },
+                        'errors': {'email': [str(exc)]},
+                    },
+                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                )
+            except OTPCooldownError as exc:
+                otp_meta = {'retry_after_seconds': exc.retry_after}
+                otp_message = str(exc)
+            except OTPRateLimitError as exc:
+                return _error(str(exc), status.HTTP_429_TOO_MANY_REQUESTS, code='otp_rate_limited')
+            except EmailDeliveryFailedError as exc:
+                return _error(
+                    str(exc),
+                    status.HTTP_503_SERVICE_UNAVAILABLE,
+                    code='email_delivery_failed',
+                    errors={'user_status': user.account_status},
+                )
+
+        return _success(
+            otp_message,
+            data={
+                'user': UserSerializer(user).data,
+                'otp_sent': otp_sent,
+                'email_service_configured': is_email_delivery_configured(),
+                **otp_meta,
+            },
+            http_status=http_status,
+        )
+
+
+class EmailOTPResendView(APIView):
+    """POST /api/auth/email-otp/resend/"""
+
+    authentication_classes = [PendingOrActiveFirebaseAuthentication]
+    permission_classes = [permissions.IsAuthenticated]
+    throttle_classes = [OTPRequestThrottle]
+
+    def post(self, request):
+        user: User = request.user
+        if user.email_verified:
+            return _success(
+                'Your email address is already verified.',
+                data={'user': UserSerializer(user).data, 'email_verified': True},
+            )
+
+        try:
+            otp_meta = issue_email_otp(user, ip_address=_client_ip(request))
+        except EmailDeliveryNotConfiguredError as exc:
+            return _error(str(exc), status.HTTP_503_SERVICE_UNAVAILABLE, code='email_service_not_configured')
+        except OTPCooldownError as exc:
+            return Response(
+                {
+                    'success': False,
+                    'code': 'otp_cooldown',
+                    'message': str(exc),
+                    'data': {'retry_after_seconds': exc.retry_after},
+                    'errors': {'otp': [str(exc)]},
+                },
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
+        except OTPRateLimitError as exc:
+            return _error(str(exc), status.HTTP_429_TOO_MANY_REQUESTS, code='otp_rate_limited')
+        except EmailDeliveryFailedError as exc:
+            return _error(str(exc), status.HTTP_503_SERVICE_UNAVAILABLE, code='email_delivery_failed')
+        except OTPServiceError as exc:
+            return _error(str(exc), status.HTTP_400_BAD_REQUEST, code='otp_error')
+
+        return _success(
+            'A new 6-digit verification code has been sent to your email address.',
+            data={'otp_sent': True, **otp_meta},
+        )
+
+
+class EmailOTPVerifyView(APIView):
+    """POST /api/auth/email-otp/verify/"""
+
+    authentication_classes = [PendingOrActiveFirebaseAuthentication]
+    permission_classes = [permissions.IsAuthenticated]
+    throttle_classes = [OTPVerifyThrottle]
+
+    def post(self, request):
+        user: User = request.user
+        if user.email_verified:
+            activated = _activate_if_fully_verified(user)
+            return _success(
+                'Email address is already verified.',
+                data={
+                    'user': UserSerializer(user).data,
+                    'email_verified': True,
+                    'activated': activated,
+                },
+            )
+
+        serializer = EmailOTPVerifySerializer(data=request.data)
+        if not serializer.is_valid():
+            return _error(
+                'Please enter a valid 6-digit verification code.',
+                status.HTTP_400_BAD_REQUEST,
+                code='invalid_otp_format',
+                errors=serializer.errors,
+            )
+
+        try:
+            verify_email_otp(user, serializer.validated_data['otp'])
+        except OTPVerificationError as exc:
+            return _error(str(exc), status.HTTP_400_BAD_REQUEST, code='invalid_otp')
+
+        user.email_verified = True
+        user.email_verified_at = timezone.now()
+        user.save(update_fields=['email_verified', 'email_verified_at', 'updated_at'])
+
+        firebase_synced = False
+        if user.firebase_uid:
+            try:
+                firebase_synced = sync_firebase_email_verified(user.firebase_uid, email_verified=True)
+            except FirebaseNotConfiguredError:
+                firebase_synced = False
+
+        activated = _activate_if_fully_verified(user)
+        message = (
+            'Email verified and your account is now active.'
+            if activated
+            else 'Email verified successfully. Please complete phone number verification.'
+        )
+
+        return _success(
+            message,
+            data={
+                'user': UserSerializer(user).data,
+                'email_verified': True,
+                'firebase_synced': firebase_synced,
+                'activated': activated,
+            },
+        )
+
+
+class PhoneSyncView(APIView):
+    """
+    POST /api/auth/phone/sync/
+    Validates that the authenticated Firebase identity actually has a verified phone number
+    linked to the SAME Firebase UID, then updates PostgreSQL and activates the account if
+    email verification is also complete.
+    """
+
+    authentication_classes = [PendingOrActiveFirebaseAuthentication]
+    permission_classes = [permissions.IsAuthenticated]
+    throttle_classes = [AuthRateThrottle]
+
+    def post(self, request):
+        user: User = request.user
+        claims = getattr(request, 'firebase_claims', {}) or {}
+        verified_phone = claims.get('phone_number') or ''
+
+        # Cross-check with Firebase Admin SDK user record if token hasn't refreshed yet
+        if not verified_phone and user.firebase_uid:
+            try:
+                fb_user = get_firebase_user(user.firebase_uid)
+                if fb_user and fb_user.phone_number:
+                    verified_phone = fb_user.phone_number
+            except (FirebaseNotConfiguredError, FirebaseServiceError):
+                pass
+
+        if not verified_phone:
+            return _error(
+                'Phone number has not been verified with Firebase yet. Please complete SMS OTP verification.',
+                status.HTTP_400_BAD_REQUEST,
+                code='phone_not_verified_in_firebase',
+            )
+
+        try:
+            normalized_phone = normalize_phone_e164(verified_phone, default_country_code='+91')
+        except DjangoValidationError:
+            return _error('Invalid verified phone number format.', status.HTTP_400_BAD_REQUEST)
+
+        serializer = PhoneSyncSerializer(data=request.data)
+        if serializer.is_valid():
+            requested_phone = serializer.validated_data.get('phone')
+            if requested_phone and requested_phone != normalized_phone:
+                return _error(
+                    'Submitted phone number does not match the verified Firebase phone number.',
+                    status.HTTP_400_BAD_REQUEST,
+                    code='phone_mismatch',
+                )
+
+        if User.objects.filter(phone=normalized_phone).exclude(pk=user.pk).exists():
+            return _error(
+                'This phone number is already registered to another account.',
+                status.HTTP_409_CONFLICT,
+                code='phone_already_registered',
+            )
+
+        try:
+            user.phone = normalized_phone
+            user.phone_verified = True
+            user.phone_verified_at = timezone.now()
+            user.save(update_fields=['phone', 'phone_verified', 'phone_verified_at', 'updated_at'])
+        except IntegrityError:
+            return _error(
+                'This phone number is already registered to another account.',
+                status.HTTP_409_CONFLICT,
+                code='phone_already_registered',
+            )
+
+        activated = _activate_if_fully_verified(user)
+        message = (
+            'Phone number verified and your account is now active.'
+            if activated
+            else 'Phone number verified successfully. Please verify your email address.'
+        )
+
+        return _success(
+            message,
+            data={
+                'user': UserSerializer(user).data,
+                'phone_verified': True,
+                'activated': activated,
+            },
+        )
+
+
+class AuthStatusView(APIView):
+    """
+    GET /api/auth/status/
+    Returns verification & account lifecycle status for a Firebase-authenticated user.
+    Never grants ERP data access.
+    """
+
+    authentication_classes = [RegistrationInitFirebaseAuthentication]
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = [AuthRateThrottle]
+
+    def get(self, request):
+        claims = getattr(request, 'firebase_claims', None)
+        if not claims:
+            return _error(
+                'Authentication token is required.',
+                status.HTTP_401_UNAUTHORIZED,
+                code='authentication_required',
+            )
+
+        user = request.user if request.user and request.user.is_authenticated else None
+        if user is None:
+            return _success(
+                'Profile initialization required.',
+                data={
+                    'status': 'MISSING_PROFILE',
+                    'email': claims.get('email', ''),
+                    'email_verified': False,
+                    'phone_verified': False,
+                    'user': None,
+                },
+            )
+
+        return _success(
+            'Account status retrieved.',
+            data={
+                'status': user.account_status,
+                'email_verified': user.email_verified,
+                'phone_verified': user.phone_verified,
+                'is_active': user.is_active,
+                'user': UserSerializer(user).data,
+            },
+        )
+
+
+class FirebaseLoginView(APIView):
+    """
+    POST /api/auth/login/
+    Validates a Firebase ID token against Django/PostgreSQL account state,
+    verifies email/phone completion and active status, updates last_login,
+    and returns the authenticated user profile.
+    """
+
+    authentication_classes = [RegistrationInitFirebaseAuthentication]
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = [AuthRateThrottle]
+
+    def post(self, request):
+        claims = getattr(request, 'firebase_claims', None)
+        if not claims:
+            return _error(
+                'A valid Firebase authentication token is required.',
+                status.HTTP_401_UNAUTHORIZED,
+                code='authentication_required',
+            )
+
+        user = request.user if request.user and request.user.is_authenticated else None
+        if user is None:
+            return _error(
+                'No application profile was found for this account. Please complete registration.',
+                status.HTTP_404_NOT_FOUND,
+                code='profile_not_found',
+            )
+
+        if user.account_status == User.AccountStatus.DISABLED or (
+            user.account_status == User.AccountStatus.ACTIVE and not user.is_active
+        ):
+            return _error(
+                'Your account has been disabled. Please contact your administrator.',
+                status.HTTP_403_FORBIDDEN,
+                code='account_disabled',
+            )
+
+        if user.account_status == User.AccountStatus.PENDING_VERIFICATION:
+            return Response(
+                {
+                    'success': False,
+                    'code': 'account_pending_verification',
+                    'message': 'Please complete email and phone verification before signing in.',
+                    'data': {
+                        'status': user.account_status,
+                        'email_verified': user.email_verified,
+                        'phone_verified': user.phone_verified,
+                        'user': UserSerializer(user).data,
+                    },
+                    'errors': {'account': ['Verification incomplete.']},
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        user.last_login = timezone.now()
+        user.save(update_fields=['last_login'])
+
+        return _success(
+            'Signed in successfully.',
+            data={'user': UserSerializer(user).data},
+        )
+
+
+class LogoutView(APIView):
+    """
+    POST /api/auth/logout/
+    Revokes Firebase refresh tokens for the signed-in user when Admin SDK is configured.
+    """
+
+    authentication_classes = [PendingOrActiveFirebaseAuthentication]
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        revoked = False
+        firebase_uid = getattr(request, 'firebase_uid', None) or request.user.firebase_uid
+        if firebase_uid:
+            try:
+                revoked = revoke_firebase_refresh_tokens(firebase_uid)
+            except (FirebaseNotConfiguredError, FirebaseServiceError):
+                revoked = False
+
+        return _success('Signed out successfully.', data={'tokens_revoked': revoked})
+
 
 class CurrentUserView(APIView):
+    """
+    GET /api/auth/me/ or /api/me/ - returns the authenticated active user's profile.
+    PATCH /api/auth/me/ - updates only safe self-editable fields (full_name).
+    """
+
+    authentication_classes = [FirebaseAuthentication]
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
-        serializer = UserSerializer(request.user)
-        return Response(serializer.data)
+        return _success('User profile retrieved.', data=UserSerializer(request.user).data)
+
+    def patch(self, request):
+        serializer = SelfProfileUpdateSerializer(data=request.data)
+        if not serializer.is_valid():
+            return _error(
+                'Invalid profile details.',
+                status.HTTP_400_BAD_REQUEST,
+                errors=serializer.errors,
+            )
+
+        full_name = serializer.validated_data['full_name']
+        first_name, last_name = split_full_name(full_name)
+        user: User = request.user
+        user.full_name = full_name
+        user.first_name = first_name
+        user.last_name = last_name
+        user.save(update_fields=['full_name', 'first_name', 'last_name', 'updated_at'])
+        return _success('Profile updated successfully.', data=UserSerializer(user).data)
+
 
 class UserViewSet(viewsets.ModelViewSet):
     """
-    User management ViewSet.
-    Only accessible by ADMIN role.
+    Admin-only User & Role Management ViewSet.
+    Only active ADMIN users can list, create, update, assign roles, or activate/deactivate accounts.
     """
+
     queryset = User.objects.all().order_by('-date_joined')
     permission_classes = [IsAdminRole]
 
     def get_serializer_class(self):
-        if self.action in ['create', 'update', 'partial_update']:
-            return UserCreateUpdateSerializer
+        if self.action == 'create':
+            return AdminUserCreateSerializer
+        if self.action in ['update', 'partial_update']:
+            return AdminUserUpdateSerializer
         return UserSerializer
+
+    def destroy(self, request, *args, **kwargs):
+        target = self.get_object()
+        if target.pk == request.user.pk:
+            return _error(
+                'You cannot delete your own administrator account.',
+                status.HTTP_400_BAD_REQUEST,
+                code='cannot_delete_self',
+            )
+        return super().destroy(request, *args, **kwargs)
+
+    @action(detail=True, methods=['post'], permission_classes=[IsAdminRole])
+    def activate(self, request, pk=None):
+        user = self.get_object()
+        user.account_status = User.AccountStatus.ACTIVE
+        user.is_active = True
+        user.save(update_fields=['account_status', 'is_active', 'updated_at'])
+        return _success(
+            f'{user.display_name} has been activated.',
+            data=UserSerializer(user).data,
+        )
+
+    @action(detail=True, methods=['post'], permission_classes=[IsAdminRole])
+    def deactivate(self, request, pk=None):
+        user = self.get_object()
+        if user.pk == request.user.pk:
+            return _error(
+                'You cannot deactivate your own administrator account.',
+                status.HTTP_400_BAD_REQUEST,
+                code='cannot_deactivate_self',
+            )
+        user.account_status = User.AccountStatus.DISABLED
+        user.is_active = False
+        user.save(update_fields=['account_status', 'is_active', 'updated_at'])
+
+        if user.firebase_uid:
+            try:
+                revoke_firebase_refresh_tokens(user.firebase_uid)
+            except (FirebaseNotConfiguredError, FirebaseServiceError):
+                pass
+
+        return _success(
+            f'{user.display_name} has been deactivated.',
+            data=UserSerializer(user).data,
+        )
+
+    @action(detail=True, methods=['post'], permission_classes=[IsAdminRole])
+    def role(self, request, pk=None):
+        user = self.get_object()
+        serializer = RoleUpdateSerializer(data=request.data)
+        if not serializer.is_valid():
+            return _error('Invalid role specified.', status.HTTP_400_BAD_REQUEST, errors=serializer.errors)
+
+        new_role = serializer.validated_data['role']
+        if user.pk == request.user.pk and new_role != User.Role.ADMIN:
+            return _error(
+                'You cannot remove your own Administrator role.',
+                status.HTTP_400_BAD_REQUEST,
+                code='cannot_demote_self',
+            )
+
+        user.role = new_role
+        user.save(update_fields=['role', 'updated_at'])
+        return _success(
+            f'Role updated to {user.get_role_display()}.',
+            data=UserSerializer(user).data,
+        )

@@ -3,18 +3,11 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
 
+from apps.core.permissions import is_manager_or_admin
 from apps.departments.serializers import DepartmentSerializer
 from apps.shifts.serializers import ShiftSerializer
 from .models import Staff, StaffSalaryHistory
 from .services import StaffSalaryService
-
-
-def _is_manager_or_admin(user) -> bool:
-    return bool(
-        user
-        and user.is_authenticated
-        and (user.is_superuser or user.role in ('ADMIN', 'MANAGER'))
-    )
 
 
 class StaffSalaryHistorySerializer(serializers.ModelSerializer):
@@ -40,29 +33,15 @@ class StaffListSerializer(serializers.ModelSerializer):
     daily_salary = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True)
     hourly_salary = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True)
     active_salary_effective_from = serializers.DateField(read_only=True)
+    username = serializers.CharField(source='user.username', read_only=True, allow_null=True)
 
     class Meta:
         model = Staff
         fields = [
-            'id', 'employee_code', 'full_name', 'phone', 'joining_date',
+            'id', 'user', 'username', 'employee_code', 'full_name', 'phone', 'joining_date',
             'department', 'department_name', 'designation',
             'shift', 'shift_name', 'shift_hours', 'salary_type', 'monthly_salary',
             'daily_salary', 'hourly_salary', 'active_salary_effective_from',
-            'status', 'created_at', 'updated_at'
-        ]
-
-
-class UserStaffListSerializer(serializers.ModelSerializer):
-    department_name = serializers.CharField(source='department.name', read_only=True)
-    shift_name = serializers.CharField(source='shift.name', read_only=True, allow_null=True)
-    shift_hours = serializers.DecimalField(max_digits=5, decimal_places=2, read_only=True)
-
-    class Meta:
-        model = Staff
-        fields = [
-            'id', 'employee_code', 'full_name', 'phone', 'joining_date',
-            'department', 'department_name', 'designation',
-            'shift', 'shift_name', 'shift_hours',
             'status', 'created_at', 'updated_at'
         ]
 
@@ -75,30 +54,16 @@ class StaffDetailSerializer(serializers.ModelSerializer):
     hourly_salary = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True)
     active_salary_effective_from = serializers.DateField(read_only=True)
     salary_history = StaffSalaryHistorySerializer(many=True, read_only=True)
+    username = serializers.CharField(source='user.username', read_only=True, allow_null=True)
 
     class Meta:
         model = Staff
         fields = [
-            'id', 'employee_code', 'full_name', 'phone', 'joining_date',
+            'id', 'user', 'username', 'employee_code', 'full_name', 'phone', 'joining_date',
             'department', 'department_detail', 'designation',
             'shift', 'shift_detail', 'shift_hours', 'salary_type', 'monthly_salary',
             'daily_salary', 'hourly_salary', 'active_salary_effective_from',
             'salary_history', 'status', 'created_at', 'updated_at'
-        ]
-
-
-class UserStaffDetailSerializer(serializers.ModelSerializer):
-    department_detail = DepartmentSerializer(source='department', read_only=True)
-    shift_detail = ShiftSerializer(source='shift', read_only=True)
-    shift_hours = serializers.DecimalField(max_digits=5, decimal_places=2, read_only=True)
-
-    class Meta:
-        model = Staff
-        fields = [
-            'id', 'employee_code', 'full_name', 'phone', 'joining_date',
-            'department', 'department_detail', 'designation',
-            'shift', 'shift_detail', 'shift_hours',
-            'status', 'created_at', 'updated_at'
         ]
 
 
@@ -115,7 +80,7 @@ class StaffCreateUpdateSerializer(serializers.ModelSerializer):
     class Meta:
         model = Staff
         fields = [
-            'id', 'employee_code', 'full_name', 'phone', 'joining_date',
+            'id', 'user', 'employee_code', 'full_name', 'phone', 'joining_date',
             'department', 'designation', 'shift', 'salary_type',
             'monthly_salary', 'effective_from', 'salary_change_reason', 'status'
         ]
@@ -128,8 +93,13 @@ class StaffCreateUpdateSerializer(serializers.ModelSerializer):
     def validate(self, attrs):
         request = self.context.get('request')
         user = getattr(request, 'user', None)
-        if not _is_manager_or_admin(user):
+        if not is_manager_or_admin(user):
             raise PermissionDenied("Only Admin and Manager roles can modify staff or compensation.")
+        if 'user' in attrs and not (user.is_superuser or user.role == 'ADMIN'):
+            incoming_user = attrs.get('user')
+            current_user = self.instance.user if self.instance else None
+            if incoming_user != current_user:
+                raise PermissionDenied("Only Admins can link or unlink user login accounts.")
         return attrs
 
     def create(self, validated_data):

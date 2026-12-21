@@ -416,6 +416,19 @@ class _UsersScreenState extends ConsumerState<UsersScreen> {
             children: [
               _verificationChip('Email', user.emailVerified),
               _verificationChip('Phone', user.phoneVerified),
+              if (user.staffId != null)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: AppColors.infoLight,
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: AppColors.info.withAlpha(80)),
+                  ),
+                  child: Text(
+                    'Staff #${user.staffId}',
+                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.infoDark),
+                  ),
+                ),
               if (user.firebaseUid != null && user.firebaseUid!.isNotEmpty)
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),

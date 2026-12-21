@@ -27,9 +27,10 @@ class Command(BaseCommand):
         users_data = [
             ('admin', os.getenv('SEED_ADMIN_PASSWORD', 'admin123'), User.Role.ADMIN, 'System Admin', '9876543210', True),
             ('manager', os.getenv('SEED_MANAGER_PASSWORD', 'manager123'), User.Role.MANAGER, 'Factory Manager', '9876543211', False),
-            ('user', os.getenv('SEED_USER_PASSWORD', 'user12345'), User.Role.USER, 'Standard User', '9876543212', False),
+            ('user', os.getenv('SEED_USER_PASSWORD', 'user123'), User.Role.USER, 'Rahul Patel', '9876500001', False),
         ]
 
+        standard_user = None
         for username, password, role, name, phone, is_super in users_data:
             user, created = User.objects.get_or_create(
                 username=username,
@@ -48,6 +49,8 @@ class Command(BaseCommand):
                 self.stdout.write(self.style.SUCCESS(f"Created local fixture user: {username} (Role: {role})"))
             else:
                 self.stdout.write(f"User {username} already exists.")
+            if username == 'user':
+                standard_user = user
 
         # 2. Create Departments
         depts_data = [
@@ -107,6 +110,10 @@ class Command(BaseCommand):
                 }
             )
             created_staff.append(staff)
+            if code == 'EMP001' and standard_user is not None and staff.user_id is None:
+                staff.user = standard_user
+                staff.save(update_fields=['user', 'updated_at'])
+                self.stdout.write(self.style.SUCCESS(f"Linked USER account '{standard_user.username}' to staff {code}"))
             if created:
                 self.stdout.write(self.style.SUCCESS(f"Created staff: {name} ({code}) - {dept_name}"))
 

@@ -128,6 +128,44 @@ class AttendanceRepository {
     return response;
   }
 
+  Future<ApiResponse<List<AttendanceRecordModel>>> getMyAttendanceRecords({
+    int? month,
+    int? year,
+  }) async {
+    final queryParams = <String, dynamic>{};
+    if (month != null) queryParams['month'] = month;
+    if (year != null) queryParams['year'] = year;
+
+    final response = await _apiClient.get<dynamic>(
+      ApiEndpoints.myAttendance,
+      queryParameters: queryParams,
+    );
+
+    if (response.success && response.data != null) {
+      List<dynamic> listData = [];
+      if (response.data is List) {
+        listData = response.data as List;
+      } else if (response.data is Map<String, dynamic> &&
+          response.data['results'] != null) {
+        listData = response.data['results'] as List;
+      }
+
+      final records = listData
+          .map(
+            (item) =>
+                AttendanceRecordModel.fromJson(item as Map<String, dynamic>),
+          )
+          .toList();
+      return ApiResponse.success(records);
+    }
+
+    return ApiResponse.error(
+      response.message,
+      errors: response.errors,
+      statusCode: response.statusCode,
+    );
+  }
+
   Future<ApiResponse<List<AttendanceRecordModel>>> getAttendanceRecords({
     int? staffId,
     int? month,

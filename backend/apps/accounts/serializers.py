@@ -1,6 +1,7 @@
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
+from apps.staff.models import Staff
 from .models import AuditLog, User
 from .validators import (
     normalize_email,
@@ -16,6 +17,11 @@ def _drf_error(exc: DjangoValidationError) -> serializers.ValidationError:
 
 class UserSerializer(serializers.ModelSerializer):
     full_name = serializers.SerializerMethodField()
+    staff_id = serializers.IntegerField(
+        source='staff_profile.id',
+        read_only=True,
+        allow_null=True,
+    )
 
     class Meta:
         model = User
@@ -29,6 +35,7 @@ class UserSerializer(serializers.ModelSerializer):
             'last_name',
             'role',
             'phone',
+            'staff_id',
             'email_verified',
             'phone_verified',
             'account_status',
@@ -133,11 +140,31 @@ class SelfProfileUpdateSerializer(serializers.Serializer):
             raise _drf_error(exc)
 
 
+def _validate_staff_link(value, instance=None):
+    if value is None:
+        return None
+    staff = Staff.objects.filter(pk=value).first()
+    if staff is None:
+        raise serializers.ValidationError('Selected staff record does not exist.')
+    if staff.user_id is not None and (instance is None or staff.user_id != instance.pk):
+        raise serializers.ValidationError('This staff record is already linked to another user account.')
+    return value
+
+
+def _apply_staff_link(user: User, staff_id, provided: bool):
+    if not provided:
+        return
+    Staff.objects.filter(user=user).exclude(pk=staff_id).update(user=None)
+    if staff_id is not None:
+        Staff.objects.filter(pk=staff_id).update(user=user)
+
+
 class AdminUserCreateSerializer(serializers.ModelSerializer):
     full_name = serializers.CharField(max_length=150)
     email = serializers.EmailField(max_length=254)
     phone = serializers.CharField(max_length=25, required=False, allow_blank=True, default='')
     firebase_uid = serializers.CharField(max_length=128, required=False, allow_blank=True, allow_null=True)
+    staff_id = serializers.IntegerField(write_only=True, required=False, allow_null=True)
     role = serializers.ChoiceField(choices=User.Role.choices, default=User.Role.USER)
 
     class Meta:
@@ -152,6 +179,7 @@ class AdminUserCreateSerializer(serializers.ModelSerializer):
             'last_name',
             'role',
             'phone',
+            'staff_id',
             'email_verified',
             'phone_verified',
             'account_status',
@@ -196,7 +224,12 @@ class AdminUserCreateSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError('A user with this Firebase UID already exists.')
         return cleaned
 
+    def validate_staff_id(self, value):
+        return _validate_staff_link(value, instance=None)
+
     def create(self, validated_data):
+        has_staff_id = 'staff_id' in validated_data
+        staff_id = validated_data.pop('staff_id', None)
         full_name = validated_data['full_name']
         email = validated_data['email']
         parts = full_name.split(' ', 1)
@@ -213,13 +246,18 @@ class AdminUserCreateSerializer(serializers.ModelSerializer):
         user = User(**validated_data)
         user.set_unusable_password()
         user.save()
+        _apply_staff_link(user, staff_id, has_staff_id)
         return user
+
+    def to_representation(self, instance):
+        return UserSerializer(instance, context=self.context).data
 
 
 class AdminUserUpdateSerializer(serializers.ModelSerializer):
     full_name = serializers.CharField(max_length=150, required=False)
     email = serializers.EmailField(max_length=254, required=False)
     phone = serializers.CharField(max_length=25, required=False, allow_blank=True)
+    staff_id = serializers.IntegerField(write_only=True, required=False, allow_null=True)
 
     class Meta:
         model = User
@@ -228,6 +266,7 @@ class AdminUserUpdateSerializer(serializers.ModelSerializer):
             'email',
             'phone',
             'role',
+            'staff_id',
             'account_status',
             'is_active',
         ]
@@ -264,7 +303,13 @@ class AdminUserUpdateSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError('A user with this phone number already exists.')
         return normalized
 
+    def validate_staff_id(self, value):
+        return _validate_staff_link(value, instance=self.instance)
+
     def update(self, instance: User, validated_data):
+        has_staff_id = 'staff_id' in validated_data
+        staff_id = validated_data.pop('staff_id', None)
+
         if 'full_name' in validated_data:
             full_name = validated_data['full_name']
             parts = full_name.split(' ', 1)
@@ -288,7 +333,11 @@ class AdminUserUpdateSerializer(serializers.ModelSerializer):
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
         instance.save()
+        _apply_staff_link(instance, staff_id, has_staff_id)
         return instance
+
+    def to_representation(self, instance):
+        return UserSerializer(instance, context=self.context).data
 
 
 class RoleUpdateSerializer(serializers.Serializer):

@@ -5,7 +5,13 @@ from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.response import Response
 from django.db.models import Sum
 from django.utils import timezone
-from apps.core.permissions import IsAdminRole, IsManagerOrAdmin
+from apps.core.permissions import (
+    IsAdminRole,
+    IsManagerOrAdmin,
+    IsUserRoleOrAbove,
+    get_linked_staff,
+    is_manager_or_admin,
+)
 from .models import Payroll
 from .services import PayrollCalculator
 from .serializers import (
@@ -17,20 +23,25 @@ from .serializers import (
 class PayrollViewSet(viewsets.ReadOnlyModelViewSet):
     """
     Payroll ViewSet.
-    - Admins and Managers can view payroll lists and payslip details.
+    - Admins and Managers can view all payroll lists, payslip details, and summaries.
+    - USER role can view only their own payslips via list/retrieve or `/api/payroll/me/`.
     - Admins can generate and finalize monthly payrolls.
     """
     queryset = Payroll.objects.select_related('staff', 'staff__department', 'staff__shift').all().order_by('-year', '-month', 'staff__employee_code')
-    permission_classes = [IsManagerOrAdmin]
+
+    def get_permissions(self):
+        if self.action in ['list', 'retrieve', 'me']:
+            return [IsUserRoleOrAbove()]
+        if self.action == 'summary':
+            return [IsManagerOrAdmin()]
+        return [IsAdminRole()]
 
     def get_serializer_class(self):
         if self.action == 'retrieve':
             return PayrollDetailSerializer
         return PayrollListSerializer
 
-    def get_queryset(self):
-        qs = super().get_queryset()
-
+    def _apply_filters(self, qs, include_org_filters: bool, allow_staff_filter: bool = True):
         month = self.request.query_params.get('month')
         if month:
             qs = qs.filter(month=month)
@@ -39,19 +50,50 @@ class PayrollViewSet(viewsets.ReadOnlyModelViewSet):
         if year:
             qs = qs.filter(year=year)
 
-        staff_id = self.request.query_params.get('staff')
-        if staff_id:
-            qs = qs.filter(staff_id=staff_id)
+        if allow_staff_filter:
+            staff_id = self.request.query_params.get('staff')
+            if staff_id:
+                qs = qs.filter(staff_id=staff_id)
 
-        dept_id = self.request.query_params.get('department')
-        if dept_id:
-            qs = qs.filter(staff__department_id=dept_id)
+        if include_org_filters:
+            dept_id = self.request.query_params.get('department')
+            if dept_id:
+                qs = qs.filter(staff__department_id=dept_id)
 
         status_param = self.request.query_params.get('status')
         if status_param:
             qs = qs.filter(status=status_param.upper())
 
         return qs
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        user = getattr(self.request, 'user', None)
+        can_manage = is_manager_or_admin(user)
+        if not can_manage:
+            if user and user.is_authenticated:
+                qs = qs.filter(staff__user_id=user.id)
+            else:
+                return qs.none()
+        return self._apply_filters(qs, include_org_filters=can_manage, allow_staff_filter=True)
+
+    @action(detail=False, methods=['get'], permission_classes=[IsUserRoleOrAbove])
+    def me(self, request):
+        """
+        Returns strictly the authenticated user's own payroll records/payslips.
+        """
+        staff = get_linked_staff(request.user)
+        qs = self._apply_filters(
+            Payroll.objects.select_related('staff', 'staff__department', 'staff__shift')
+            .filter(staff=staff)
+            .order_by('-year', '-month'),
+            include_org_filters=False,
+            allow_staff_filter=False,
+        )
+        page = self.paginate_queryset(qs)
+        if page is not None:
+            return self.get_paginated_response(PayrollListSerializer(page, many=True).data)
+        return Response(PayrollListSerializer(qs, many=True).data)
 
     @action(detail=False, methods=['post'], permission_classes=[IsAdminRole])
     def generate(self, request):
@@ -134,7 +176,7 @@ class PayrollViewSet(viewsets.ReadOnlyModelViewSet):
             "finalized_count": count
         })
 
-    @action(detail=False, methods=['get'])
+    @action(detail=False, methods=['get'], permission_classes=[IsManagerOrAdmin])
     def summary(self, request):
         """
         Aggregated monthly payroll totals and status distribution.

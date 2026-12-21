@@ -7,9 +7,9 @@ from django.db import migrations, models
 
 def migrate_supervisor_to_user(apps, schema_editor):
     User = apps.get_model('accounts', 'User')
-    updated = User.objects.filter(role='SUPERVISOR').update(role='USER')
+    updated = User.objects.filter(role__in=['SUPERVISOR', 'EMPLOYEE']).update(role='USER')
     if updated:
-        print(f'\n[Migration accounts.0004] Migrated {updated} legacy SUPERVISOR account(s) to USER role.')
+        print(f'\n[Migration accounts.0004] Migrated {updated} legacy SUPERVISOR/EMPLOYEE account(s) to USER role.')
 
 
 class Migration(migrations.Migration):

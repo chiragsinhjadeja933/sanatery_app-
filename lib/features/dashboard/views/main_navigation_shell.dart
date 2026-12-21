@@ -8,6 +8,7 @@ import '../../attendance/views/daily_roster_screen.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../auth/views/users_screen.dart';
 import '../../departments/views/departments_screen.dart';
+import '../../employee/views/employee_self_service_screens.dart';
 import '../../payroll/views/payroll_list_screen.dart';
 import '../../shifts/views/shifts_screen.dart';
 import '../../staff/views/staff_list_screen.dart';
@@ -68,45 +69,78 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
     final user = authState.user;
     final isManagerOrAdmin = user?.isManagerOrAdmin ?? false;
 
-    final pages = [
-      DashboardScreen(onNavigateTab: _onTabTapped),
-      const StaffListScreen(),
-      const DailyRosterScreen(),
-      if (isManagerOrAdmin) const AdvancesListScreen(),
-      if (isManagerOrAdmin) const PayrollListScreen(),
-    ];
-
-    final navItems = const [
-      BottomNavigationBarItem(
-        icon: Icon(Icons.dashboard_outlined),
-        activeIcon: Icon(Icons.dashboard_rounded),
-        label: 'Dashboard',
-      ),
-      BottomNavigationBarItem(
-        icon: Icon(Icons.people_outline_rounded),
-        activeIcon: Icon(Icons.people_rounded),
-        label: 'Staff',
-      ),
-      BottomNavigationBarItem(
-        icon: Icon(Icons.fact_check_outlined),
-        activeIcon: Icon(Icons.fact_check_rounded),
-        label: 'Roster',
-      ),
-      BottomNavigationBarItem(
-        icon: Icon(Icons.request_quote_outlined),
-        activeIcon: Icon(Icons.request_quote_rounded),
-        label: 'Advances',
-      ),
-      BottomNavigationBarItem(
-        icon: Icon(Icons.payments_outlined),
-        activeIcon: Icon(Icons.payments_rounded),
-        label: 'Payroll',
-      ),
-    ];
+    final pages = isManagerOrAdmin
+        ? <Widget>[
+            DashboardScreen(onNavigateTab: _onTabTapped),
+            const StaffListScreen(),
+            const DailyRosterScreen(),
+            const AdvancesListScreen(),
+            const PayrollListScreen(),
+          ]
+        : <Widget>[
+            EmployeeDashboardScreen(onNavigateTab: _onTabTapped),
+            const EmployeeAttendanceScreen(),
+            const EmployeePayrollScreen(),
+            const EmployeeAdvancesScreen(),
+            const EmployeeProfileScreen(),
+          ];
 
     final visibleNavItems = isManagerOrAdmin
-        ? navItems
-        : navItems.sublist(0, 3);
+        ? const <BottomNavigationBarItem>[
+            BottomNavigationBarItem(
+              icon: Icon(Icons.dashboard_outlined),
+              activeIcon: Icon(Icons.dashboard_rounded),
+              label: 'Dashboard',
+            ),
+            BottomNavigationBarItem(
+              icon: Icon(Icons.people_outline_rounded),
+              activeIcon: Icon(Icons.people_rounded),
+              label: 'Staff',
+            ),
+            BottomNavigationBarItem(
+              icon: Icon(Icons.fact_check_outlined),
+              activeIcon: Icon(Icons.fact_check_rounded),
+              label: 'Roster',
+            ),
+            BottomNavigationBarItem(
+              icon: Icon(Icons.request_quote_outlined),
+              activeIcon: Icon(Icons.request_quote_rounded),
+              label: 'Advances',
+            ),
+            BottomNavigationBarItem(
+              icon: Icon(Icons.payments_outlined),
+              activeIcon: Icon(Icons.payments_rounded),
+              label: 'Payroll',
+            ),
+          ]
+        : const <BottomNavigationBarItem>[
+            BottomNavigationBarItem(
+              icon: Icon(Icons.dashboard_outlined),
+              activeIcon: Icon(Icons.dashboard_rounded),
+              label: 'My Home',
+            ),
+            BottomNavigationBarItem(
+              icon: Icon(Icons.fact_check_outlined),
+              activeIcon: Icon(Icons.fact_check_rounded),
+              label: 'Attendance',
+            ),
+            BottomNavigationBarItem(
+              icon: Icon(Icons.payments_outlined),
+              activeIcon: Icon(Icons.payments_rounded),
+              label: 'Payslips',
+            ),
+            BottomNavigationBarItem(
+              icon: Icon(Icons.request_quote_outlined),
+              activeIcon: Icon(Icons.request_quote_rounded),
+              label: 'Advances',
+            ),
+            BottomNavigationBarItem(
+              icon: Icon(Icons.person_outline_rounded),
+              activeIcon: Icon(Icons.person_rounded),
+              label: 'My Profile',
+            ),
+          ];
+
     final safeIndex = _currentIndex.clamp(0, pages.length - 1);
 
     return Scaffold(
@@ -114,7 +148,6 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
         backgroundColor: Colors.white,
         child: Column(
           children: [
-            // Drawer User Header
             UserAccountsDrawerHeader(
               decoration: const BoxDecoration(color: AppColors.primary),
               currentAccountPicture: CircleAvatar(
@@ -131,7 +164,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
                 ),
               ),
               accountName: Text(
-                user?.fullName ?? 'Factory Staff',
+                user?.fullName ?? 'Factory User',
                 style: GoogleFonts.outfit(
                   fontSize: 16,
                   fontWeight: FontWeight.w700,
@@ -141,7 +174,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
               accountEmail: Row(
                 children: [
                   StatusBadge(
-                    text: user?.role.displayName ?? 'Operator',
+                    text: user?.role.displayName ?? 'User',
                     type: BadgeType.custom,
                     customBgColor: AppColors.accent.withAlpha(50),
                     customTextColor: AppColors.accentLight,
@@ -159,137 +192,219 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
               ),
             ),
 
-            // Navigation Items
-            ListTile(
-              leading: const Icon(
-                Icons.dashboard_outlined,
-                color: AppColors.textPrimary,
+            Expanded(
+              child: ListView(
+                padding: EdgeInsets.zero,
+                children: [
+                  if (isManagerOrAdmin) ...[
+                    ListTile(
+                      leading: const Icon(
+                        Icons.dashboard_outlined,
+                        color: AppColors.textPrimary,
+                      ),
+                      title: const Text(
+                        'Overview Dashboard',
+                        style: TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      selected: safeIndex == 0,
+                      onTap: () {
+                        Navigator.pop(context);
+                        setState(() => _currentIndex = 0);
+                      },
+                    ),
+                    ListTile(
+                      leading: const Icon(
+                        Icons.people_outline,
+                        color: AppColors.textPrimary,
+                      ),
+                      title: const Text(
+                        'Staff Directory',
+                        style: TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      selected: safeIndex == 1,
+                      onTap: () {
+                        Navigator.pop(context);
+                        setState(() => _currentIndex = 1);
+                      },
+                    ),
+                    ListTile(
+                      leading: const Icon(
+                        Icons.fact_check_outlined,
+                        color: AppColors.textPrimary,
+                      ),
+                      title: const Text(
+                        'Daily Roster Sheet',
+                        style: TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      selected: safeIndex == 2,
+                      onTap: () {
+                        Navigator.pop(context);
+                        setState(() => _currentIndex = 2);
+                      },
+                    ),
+                    ListTile(
+                      leading: const Icon(
+                        Icons.request_quote_outlined,
+                        color: AppColors.textPrimary,
+                      ),
+                      title: const Text(
+                        'Salary Advances',
+                        style: TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      selected: safeIndex == 3,
+                      onTap: () {
+                        Navigator.pop(context);
+                        setState(() => _currentIndex = 3);
+                      },
+                    ),
+                    ListTile(
+                      leading: const Icon(
+                        Icons.payments_outlined,
+                        color: AppColors.textPrimary,
+                      ),
+                      title: const Text(
+                        'Factory Payroll',
+                        style: TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      selected: safeIndex == 4,
+                      onTap: () {
+                        Navigator.pop(context);
+                        setState(() => _currentIndex = 4);
+                      },
+                    ),
+                    const Divider(),
+                    ListTile(
+                      leading: const Icon(
+                        Icons.domain_outlined,
+                        color: AppColors.textSecondary,
+                      ),
+                      title: const Text('Departments Configuration'),
+                      onTap: () {
+                        Navigator.pop(context);
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const DepartmentsScreen(),
+                          ),
+                        );
+                      },
+                    ),
+                    ListTile(
+                      leading: const Icon(
+                        Icons.schedule_outlined,
+                        color: AppColors.textSecondary,
+                      ),
+                      title: const Text('Work Shift Schedules'),
+                      onTap: () {
+                        Navigator.pop(context);
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const ShiftsScreen(),
+                          ),
+                        );
+                      },
+                    ),
+                    if (user?.isAdmin == true)
+                      ListTile(
+                        leading: const Icon(
+                          Icons.manage_accounts_outlined,
+                          color: AppColors.textSecondary,
+                        ),
+                        title: const Text('User & Role Accounts'),
+                        onTap: () {
+                          Navigator.pop(context);
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => const UsersScreen(),
+                            ),
+                          );
+                        },
+                      ),
+                  ] else ...[
+                    ListTile(
+                      leading: const Icon(
+                        Icons.dashboard_outlined,
+                        color: AppColors.textPrimary,
+                      ),
+                      title: const Text(
+                        'My Dashboard',
+                        style: TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      selected: safeIndex == 0,
+                      onTap: () {
+                        Navigator.pop(context);
+                        setState(() => _currentIndex = 0);
+                      },
+                    ),
+                    ListTile(
+                      leading: const Icon(
+                        Icons.fact_check_outlined,
+                        color: AppColors.textPrimary,
+                      ),
+                      title: const Text(
+                        'My Attendance',
+                        style: TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      selected: safeIndex == 1,
+                      onTap: () {
+                        Navigator.pop(context);
+                        setState(() => _currentIndex = 1);
+                      },
+                    ),
+                    ListTile(
+                      leading: const Icon(
+                        Icons.payments_outlined,
+                        color: AppColors.textPrimary,
+                      ),
+                      title: const Text(
+                        'My Payslips',
+                        style: TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      selected: safeIndex == 2,
+                      onTap: () {
+                        Navigator.pop(context);
+                        setState(() => _currentIndex = 2);
+                      },
+                    ),
+                    ListTile(
+                      leading: const Icon(
+                        Icons.request_quote_outlined,
+                        color: AppColors.textPrimary,
+                      ),
+                      title: const Text(
+                        'My Advances',
+                        style: TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      selected: safeIndex == 3,
+                      onTap: () {
+                        Navigator.pop(context);
+                        setState(() => _currentIndex = 3);
+                      },
+                    ),
+                    ListTile(
+                      leading: const Icon(
+                        Icons.person_outline,
+                        color: AppColors.textPrimary,
+                      ),
+                      title: const Text(
+                        'My Profile',
+                        style: TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      selected: safeIndex == 4,
+                      onTap: () {
+                        Navigator.pop(context);
+                        setState(() => _currentIndex = 4);
+                      },
+                    ),
+                  ],
+                ],
               ),
-              title: const Text(
-                'Overview Dashboard',
-                style: TextStyle(fontWeight: FontWeight.w600),
-              ),
-              selected: safeIndex == 0,
-              onTap: () {
-                Navigator.pop(context);
-                setState(() => _currentIndex = 0);
-              },
             ),
-            ListTile(
-              leading: const Icon(
-                Icons.people_outline,
-                color: AppColors.textPrimary,
-              ),
-              title: const Text(
-                'Staff Directory',
-                style: TextStyle(fontWeight: FontWeight.w600),
-              ),
-              selected: safeIndex == 1,
-              onTap: () {
-                Navigator.pop(context);
-                setState(() => _currentIndex = 1);
-              },
-            ),
-            ListTile(
-              leading: const Icon(
-                Icons.fact_check_outlined,
-                color: AppColors.textPrimary,
-              ),
-              title: const Text(
-                'Daily Roster Sheet',
-                style: TextStyle(fontWeight: FontWeight.w600),
-              ),
-              selected: safeIndex == 2,
-              onTap: () {
-                Navigator.pop(context);
-                setState(() => _currentIndex = 2);
-              },
-            ),
-            if (isManagerOrAdmin) ...[
-              ListTile(
-                leading: const Icon(
-                  Icons.request_quote_outlined,
-                  color: AppColors.textPrimary,
-                ),
-                title: const Text(
-                  'Salary Advances',
-                  style: TextStyle(fontWeight: FontWeight.w600),
-                ),
-                selected: safeIndex == 3,
-                onTap: () {
-                  Navigator.pop(context);
-                  setState(() => _currentIndex = 3);
-                },
-              ),
-              ListTile(
-                leading: const Icon(
-                  Icons.payments_outlined,
-                  color: AppColors.textPrimary,
-                ),
-                title: const Text(
-                  'Factory Payroll',
-                  style: TextStyle(fontWeight: FontWeight.w600),
-                ),
-                selected: safeIndex == 4,
-                onTap: () {
-                  Navigator.pop(context);
-                  setState(() => _currentIndex = 4);
-                },
-              ),
-            ],
 
             const Divider(),
 
-            // Config & Plant management
-            ListTile(
-              leading: const Icon(
-                Icons.domain_outlined,
-                color: AppColors.textSecondary,
-              ),
-              title: const Text('Departments Configuration'),
-              onTap: () {
-                Navigator.pop(context);
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const DepartmentsScreen()),
-                );
-              },
-            ),
-            ListTile(
-              leading: const Icon(
-                Icons.schedule_outlined,
-                color: AppColors.textSecondary,
-              ),
-              title: const Text('Work Shift Schedules'),
-              onTap: () {
-                Navigator.pop(context);
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const ShiftsScreen()),
-                );
-              },
-            ),
-            if (user?.isAdmin == true) ...[
-              ListTile(
-                leading: const Icon(
-                  Icons.manage_accounts_outlined,
-                  color: AppColors.textSecondary,
-                ),
-                title: const Text('User & Role Accounts'),
-                onTap: () {
-                  Navigator.pop(context);
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const UsersScreen()),
-                  );
-                },
-              ),
-            ],
-
-            const Spacer(),
-            const Divider(),
-
-            // Logout
             ListTile(
               leading: const Icon(
                 Icons.logout_rounded,

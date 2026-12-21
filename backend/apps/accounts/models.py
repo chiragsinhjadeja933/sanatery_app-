@@ -115,6 +115,10 @@ class User(AbstractUser):
     def is_regular_user(self):
         return self.role == self.Role.USER
 
+    @property
+    def is_user_role(self):
+        return self.role == self.Role.USER
+
     def save(self, *args, **kwargs):
         if self.email:
             self.email = self.email.strip().lower()

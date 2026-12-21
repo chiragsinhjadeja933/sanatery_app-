@@ -1,4 +1,5 @@
 from decimal import Decimal, ROUND_HALF_UP
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.utils import timezone
@@ -14,6 +15,15 @@ class Staff(TimeStampedModel):
 
     class SalaryType(models.TextChoices):
         MONTHLY = 'MONTHLY', 'Monthly'
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='staff_profile',
+        help_text="Authenticated login user linked to this staff record for self-service access.",
+    )
 
     employee_code = models.CharField(
         max_length=30,

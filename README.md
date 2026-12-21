@@ -8,8 +8,8 @@ An industrial ERP and workforce management platform tailored for Sanitary & Cera
 
 - **Role-Based Access Control (RBAC):**
   - `ADMIN`: Full access, effective-dated monthly salary edits, user management, payroll generation, and all-or-nothing atomic payroll finalization.
-  - `MANAGER`: Staff onboarding and profile/monthly-salary editing (with effective-dated salary history preserving finalized payroll), advance management, payroll review, and financial KPI visibility.
-  - `SUPERVISOR`: Daily attendance roster marking, overtime hour entry, and operational counts. **Compensation data** (`monthly_salary`, `daily_salary`, `hourly_salary`, `overtime_amount`, `overtime_payment_amount`, `active_salary_effective_from`, `salary_history`, payroll/advance totals) is strictly stripped on the backend for `SUPERVISOR` accounts.
+  - `MANAGER`: Staff onboarding and profile/monthly-salary editing (with effective-dated salary history preserving finalized payroll), daily attendance & editable overtime payment management, advance management, payroll review, and financial KPI visibility.
+  - `USER`: Self-service access only (requires server-side linked `Staff` record via `Staff.user`): views own profile, employment details, salary/payslips, advances, own attendance/overtime hours & payment, and personal dashboard via `/api/*/me/` and self-scoped list/detail endpoints. Denied coworker data and all write operations.
 - **Formula-Driven 30-Day Payroll (`Decimal`, `ROUND_HALF_UP`):**
   - `paid_days` = `days_present * 1.0 + days_half_day * 0.5` (`ABSENT` and `LEAVE` = `0.0`).
   - `base_salary` = contractual monthly salary resolved for the payroll period from effective-dated `StaffSalaryHistory`; `base_payable` (`calculated_earned_salary`) = `(base_salary * paid_days) / 30.00`.
@@ -39,10 +39,10 @@ users ──< staff >── attendance
              └──< payroll
 ```
 
-* **`users`**: System operator accounts with roles (`ADMIN`, `MANAGER`, `SUPERVISOR`).
+* **`users`**: System operator accounts with roles (`ADMIN`, `MANAGER`, `USER`).
 * **`departments`**: Factory production divisions.
 * **`shifts`**: Work shift schedules with dynamic duration hours.
-* **`staff`** & **`staff_salary_history`**: Master employee directory, shift assignments, and effective-dated monthly salary revision history.
+* **`staff`** & **`staff_salary_history`**: Master employee directory (optionally linked `1:1` to `users`), shift assignments, and effective-dated monthly salary revision history.
 * **`attendance`** & **`attendance_sync_operations`**: Daily presence records, overtime hours, editable daily overtime payment amounts, and idempotent sync operation logs.
 * **`advances`**: Cash advances and loan ledger.
 * **`payroll`**: Monthly payroll calculation snapshots with audit locking.
@@ -87,7 +87,7 @@ users ──< staff >── attendance
      python manage.py createsuperuser
      ```
    - **Local development fixtures only (`DJANGO_DEBUG=True`):**
-     Optionally set `SEED_ADMIN_PASSWORD`, `SEED_MANAGER_PASSWORD`, and `SEED_SUPERVISOR_PASSWORD` in your environment before running:
+     Optionally set `SEED_ADMIN_PASSWORD`, `SEED_MANAGER_PASSWORD`, and `SEED_USER_PASSWORD` in your environment before running:
      ```bash
      python manage.py seed_factory_data
      ```

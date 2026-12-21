@@ -23,8 +23,8 @@ class AttendanceIntegrityAndPayrollLockTests(TransactionTestCase):
             password='password123',
             role=User.Role.MANAGER,
         )
-        self.supervisor = User.objects.create_user(
-            username='att_supervisor',
+        self.employee = User.objects.create_user(
+            username='att_user',
             password='password123',
             role=User.Role.USER,
         )
@@ -35,6 +35,7 @@ class AttendanceIntegrityAndPayrollLockTests(TransactionTestCase):
             end_time=time(16, 0),
         )
         self.staff = Staff.objects.create(
+            user=self.employee,
             employee_code='ATT001',
             full_name='Ramesh Worker',
             phone='9876543210',
@@ -56,7 +57,7 @@ class AttendanceIntegrityAndPayrollLockTests(TransactionTestCase):
             monthly_salary=Decimal('24000.00'),
             status=Staff.Status.ACTIVE,
         )
-        self.client.force_authenticate(user=self.supervisor)
+        self.client.force_authenticate(user=self.manager)
 
     def test_duplicate_create_rejected_with_clean_validation_error(self):
         Attendance.objects.create(
@@ -406,14 +407,15 @@ class EditableOvertimePaymentTests(TransactionTestCase):
             password='password123',
             role=User.Role.MANAGER,
         )
-        self.supervisor = User.objects.create_user(
-            username='ot_supervisor',
+        self.employee = User.objects.create_user(
+            username='ot_user',
             password='password123',
             role=User.Role.USER,
         )
         self.dept = Department.objects.create(name='Packing', description='Packing')
         self.shift = Shift.objects.create(name='Day', start_time=time(8, 0), end_time=time(16, 0))
         self.staff = Staff.objects.create(
+            user=self.employee,
             employee_code='OT001',
             full_name='Kiran Mehta',
             phone='9876500099',
@@ -512,7 +514,7 @@ class EditableOvertimePaymentTests(TransactionTestCase):
         )
         self.assertEqual(neg_bulk.status_code, status.HTTP_400_BAD_REQUEST)
 
-    def test_supervisor_cannot_submit_or_alter_overtime_hours_or_payment_or_view_payment(self):
+    def test_employee_can_view_own_overtime_payment_only_and_cannot_edit_attendance(self):
         att = Attendance.objects.create(
             staff=self.staff,
             date=date(2026, 10, 6),
@@ -521,19 +523,20 @@ class EditableOvertimePaymentTests(TransactionTestCase):
             overtime_payment_amount=Decimal('150.00'),
         )
 
-        self.client.force_authenticate(user=self.supervisor)
+        self.client.force_authenticate(user=self.employee)
 
-        # Supervisor read endpoints omit overtime_payment_amount
-        list_res = self.client.get('/api/attendance/?date=2026-10-06')
+        # Employee can view their own attendance & overtime payment via /me/ and filtered list
+        list_res = self.client.get('/api/attendance/me/?date=2026-10-06')
         self.assertEqual(list_res.status_code, status.HTTP_200_OK)
-        self.assertNotIn('overtime_payment_amount', list_res.data['results'][0])
-        self.assertNotIn('overtime_amount', list_res.data['results'][0])
+        rows = list_res.data.get('results', list_res.data)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(Decimal(rows[0]['overtime_hours']), Decimal('2.00'))
+        self.assertEqual(Decimal(rows[0]['overtime_payment_amount']), Decimal('150.00'))
 
+        # Employee cannot access roster or mark/edit/bulk_mark attendance
         roster_res = self.client.get('/api/attendance/daily_roster/?date=2026-10-06')
-        self.assertEqual(roster_res.status_code, status.HTTP_200_OK)
-        self.assertNotIn('overtime_payment_amount', roster_res.data['roster'][0])
+        self.assertEqual(roster_res.status_code, status.HTTP_403_FORBIDDEN)
 
-        # Supervisor cannot submit overtime_payment_amount or non-zero overtime_hours on create
         for bad_payload in (
             {
                 'staff': self.staff.id,
@@ -552,7 +555,6 @@ class EditableOvertimePaymentTests(TransactionTestCase):
             res = self.client.post('/api/attendance/', bad_payload, format='json')
             self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
 
-        # Supervisor cannot alter overtime_payment_amount or overtime_hours on update
         patch_pay = self.client.patch(
             f'/api/attendance/{att.id}/',
             {'overtime_payment_amount': '500.00'},
@@ -567,39 +569,20 @@ class EditableOvertimePaymentTests(TransactionTestCase):
         )
         self.assertEqual(patch_hrs.status_code, status.HTTP_403_FORBIDDEN)
 
-        # Supervisor bulk_mark without overtime preserves Manager's overtime fields
-        bulk_sup = self.client.post(
+        bulk_res = self.client.post(
             '/api/attendance/bulk_mark/',
             {
                 'date': '2026-10-06',
                 'attendances': [
-                    {'staff_id': self.staff.id, 'status': 'PRESENT', 'remarks': 'Floor check'}
+                    {'staff_id': self.staff.id, 'status': 'PRESENT', 'remarks': 'Employee self edit attempt'}
                 ],
             },
             format='json',
         )
-        self.assertEqual(bulk_sup.status_code, status.HTTP_200_OK)
+        self.assertEqual(bulk_res.status_code, status.HTTP_403_FORBIDDEN)
         att.refresh_from_db()
         self.assertEqual(att.overtime_hours, Decimal('2.00'))
         self.assertEqual(att.overtime_payment_amount, Decimal('150.00'))
-
-        # Supervisor bulk_mark WITH overtime_payment_amount is forbidden
-        bulk_forbidden = self.client.post(
-            '/api/attendance/bulk_mark/',
-            {
-                'date': '2026-10-08',
-                'attendances': [
-                    {
-                        'staff_id': self.staff.id,
-                        'status': 'PRESENT',
-                        'overtime_hours': '1.00',
-                        'overtime_payment_amount': '100.00',
-                    }
-                ],
-            },
-            format='json',
-        )
-        self.assertEqual(bulk_forbidden.status_code, status.HTTP_403_FORBIDDEN)
 
     def test_finalized_payroll_blocks_editing_overtime_hours_and_payment(self):
         att = Attendance.objects.create(

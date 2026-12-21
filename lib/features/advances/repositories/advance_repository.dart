@@ -6,6 +6,45 @@ import '../models/advance_model.dart';
 class AdvanceRepository {
   final ApiClient _apiClient = ApiClient();
 
+  Future<ApiResponse<List<AdvanceSalaryModel>>> getMyAdvances({
+    int? month,
+    int? year,
+    String? status,
+  }) async {
+    final queryParams = <String, dynamic>{};
+    if (month != null) queryParams['month'] = month;
+    if (year != null) queryParams['year'] = year;
+    if (status != null) queryParams['status'] = status;
+
+    final response = await _apiClient.get<dynamic>(
+      ApiEndpoints.myAdvances,
+      queryParameters: queryParams,
+    );
+
+    if (response.success && response.data != null) {
+      List<dynamic> listData = [];
+      if (response.data is List) {
+        listData = response.data as List;
+      } else if (response.data is Map<String, dynamic> &&
+          response.data['results'] != null) {
+        listData = response.data['results'] as List;
+      }
+
+      final advances = listData
+          .map(
+            (item) => AdvanceSalaryModel.fromJson(item as Map<String, dynamic>),
+          )
+          .toList();
+      return ApiResponse.success(advances);
+    }
+
+    return ApiResponse.error(
+      response.message,
+      errors: response.errors,
+      statusCode: response.statusCode,
+    );
+  }
+
   Future<ApiResponse<List<AdvanceSalaryModel>>> getAdvances({
     int? month,
     int? year,
@@ -13,9 +52,7 @@ class AdvanceRepository {
     String? status,
     int pageSize = 100,
   }) async {
-    final queryParams = <String, dynamic>{
-      'page_size': pageSize,
-    };
+    final queryParams = <String, dynamic>{'page_size': pageSize};
     if (month != null) queryParams['month'] = month;
     if (year != null) queryParams['year'] = year;
     if (staffId != null) queryParams['staff'] = staffId;
@@ -30,12 +67,15 @@ class AdvanceRepository {
       List<dynamic> listData = [];
       if (response.data is List) {
         listData = response.data as List;
-      } else if (response.data is Map<String, dynamic> && response.data['results'] != null) {
+      } else if (response.data is Map<String, dynamic> &&
+          response.data['results'] != null) {
         listData = response.data['results'] as List;
       }
 
       final advances = listData
-          .map((item) => AdvanceSalaryModel.fromJson(item as Map<String, dynamic>))
+          .map(
+            (item) => AdvanceSalaryModel.fromJson(item as Map<String, dynamic>),
+          )
           .toList();
       return ApiResponse.success(advances);
     }
@@ -43,7 +83,9 @@ class AdvanceRepository {
     return ApiResponse.error(response.message, errors: response.errors);
   }
 
-  Future<ApiResponse<AdvanceSalaryModel>> createAdvance(AdvanceSalaryModel model) async {
+  Future<ApiResponse<AdvanceSalaryModel>> createAdvance(
+    AdvanceSalaryModel model,
+  ) async {
     final response = await _apiClient.post<Map<String, dynamic>>(
       ApiEndpoints.advances,
       data: model.toJson(),
@@ -55,7 +97,10 @@ class AdvanceRepository {
     return ApiResponse.error(response.message, errors: response.errors);
   }
 
-  Future<ApiResponse<AdvanceSalaryModel>> updateAdvanceStatus(int id, String status) async {
+  Future<ApiResponse<AdvanceSalaryModel>> updateAdvanceStatus(
+    int id,
+    String status,
+  ) async {
     final response = await _apiClient.patch<Map<String, dynamic>>(
       ApiEndpoints.advanceDetail(id),
       data: {'status': status},

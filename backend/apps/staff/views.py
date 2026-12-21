@@ -1,51 +1,46 @@
-from rest_framework import viewsets, permissions, status
+from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from django.db.models import Q
 from django.db.models.deletion import ProtectedError
-from apps.core.permissions import IsAdminRole, IsManagerOrAdmin, IsUserOrAbove
+from apps.core.permissions import (
+    IsAdminRole,
+    IsManagerOrAdmin,
+    IsUserRoleOrAbove,
+    get_linked_staff,
+    is_manager_or_admin,
+)
 from .models import Staff
 from .serializers import (
     StaffListSerializer,
     StaffDetailSerializer,
     StaffCreateUpdateSerializer,
-    UserStaffListSerializer,
-    UserStaffDetailSerializer,
 )
+
 
 class StaffViewSet(viewsets.ModelViewSet):
     """
-    Staff CRUD and Management ViewSet.
-    - Search & Filter support (department, shift, status, query)
-    - Deactivate / Activate action endpoints
-    - Compensation fields are strictly restricted to Manager and Admin roles.
+    Staff CRUD and Self-Service ViewSet.
+    - Admin & Manager: View all staff (Admin can delete/activate/deactivate; Manager/Admin can create/update).
+    - USER role: Strictly scoped to own linked Staff record (`list`, `retrieve` for own ID, and `/api/staff/me/`).
     """
     queryset = (
-        Staff.objects.select_related('department', 'shift')
+        Staff.objects.select_related('user', 'department', 'shift')
         .prefetch_related('salary_history__changed_by')
         .all()
         .order_by('employee_code')
     )
 
-    @staticmethod
-    def _can_view_compensation(user) -> bool:
-        return bool(
-            user
-            and user.is_authenticated
-            and (user.role in ['ADMIN', 'MANAGER'] or user.is_superuser)
-        )
-
     def get_serializer_class(self):
         if self.action in ['create', 'update', 'partial_update']:
             return StaffCreateUpdateSerializer
-        can_view_comp = self._can_view_compensation(getattr(self.request, 'user', None))
-        if self.action == 'retrieve':
-            return StaffDetailSerializer if can_view_comp else UserStaffDetailSerializer
-        return StaffListSerializer if can_view_comp else UserStaffListSerializer
+        if self.action in ['retrieve', 'me']:
+            return StaffDetailSerializer
+        return StaffListSerializer
 
     def get_permissions(self):
-        if self.action in ['list', 'retrieve']:
-            return [IsUserOrAbove()]
+        if self.action in ['list', 'retrieve', 'me']:
+            return [IsUserRoleOrAbove()]
         if self.action in ['create', 'update', 'partial_update']:
             return [IsManagerOrAdmin()]
         if self.action in ['destroy', 'deactivate', 'activate']:
@@ -54,8 +49,14 @@ class StaffViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         qs = super().get_queryset()
-        
-        # Search query across full_name, employee_code, phone, designation
+        user = getattr(self.request, 'user', None)
+
+        if not is_manager_or_admin(user):
+            if user and user.is_authenticated:
+                qs = qs.filter(user_id=user.id)
+            else:
+                return qs.none()
+
         search = self.request.query_params.get('search', '').strip()
         if search:
             qs = qs.filter(
@@ -65,25 +66,29 @@ class StaffViewSet(viewsets.ModelViewSet):
                 Q(designation__icontains=search)
             )
 
-        # Department filter
         department_id = self.request.query_params.get('department')
         if department_id:
             qs = qs.filter(department_id=department_id)
 
-        # Shift filter
         shift_id = self.request.query_params.get('shift')
         if shift_id:
             qs = qs.filter(shift_id=shift_id)
 
-        # Status filter (ACTIVE, INACTIVE)
         status_param = self.request.query_params.get('status')
         if status_param:
             qs = qs.filter(status=status_param.upper())
 
         return qs
 
+    @action(detail=False, methods=['get'], permission_classes=[IsUserRoleOrAbove])
+    def me(self, request):
+        """
+        Returns the authenticated user's own linked Staff profile.
+        """
+        staff = get_linked_staff(request.user)
+        return Response(StaffDetailSerializer(staff, context={'request': request}).data)
+
     def destroy(self, request, *args, **kwargs):
-        staff = self.get_object()
         try:
             return super().destroy(request, *args, **kwargs)
         except ProtectedError:
@@ -101,7 +106,7 @@ class StaffViewSet(viewsets.ModelViewSet):
         return Response({
             "success": True,
             "message": f"Staff {staff.full_name} ({staff.employee_code}) deactivated successfully.",
-            "data": StaffDetailSerializer(staff).data
+            "data": StaffDetailSerializer(staff, context={'request': request}).data
         })
 
     @action(detail=True, methods=['post'], permission_classes=[IsAdminRole])
@@ -112,5 +117,5 @@ class StaffViewSet(viewsets.ModelViewSet):
         return Response({
             "success": True,
             "message": f"Staff {staff.full_name} ({staff.employee_code}) activated successfully.",
-            "data": StaffDetailSerializer(staff).data
+            "data": StaffDetailSerializer(staff, context={'request': request}).data
         })

@@ -95,6 +95,7 @@ class UserModel {
   final String _fullNameRaw;
   final UserRole role;
   final String phone;
+  final int? staffId;
   final bool emailVerified;
   final bool phoneVerified;
   final AccountStatus accountStatus;
@@ -111,6 +112,7 @@ class UserModel {
     String fullName = '',
     required this.role,
     required this.phone,
+    this.staffId,
     this.emailVerified = false,
     this.phoneVerified = false,
     this.accountStatus = AccountStatus.active,
@@ -128,6 +130,7 @@ class UserModel {
   bool get isAdmin => role == UserRole.admin;
   bool get isManager => role == UserRole.manager;
   bool get isUser => role == UserRole.user;
+  bool get isUserRole => role == UserRole.user;
   bool get isManagerOrAdmin => role == UserRole.admin || role == UserRole.manager;
   bool get isOperational => isActive && accountStatus == AccountStatus.active;
   bool get isFullyVerified => emailVerified && phoneVerified;
@@ -143,6 +146,7 @@ class UserModel {
       fullName: json['full_name'] as String? ?? '',
       role: UserRole.fromString(json['role'] as String?),
       phone: json['phone'] as String? ?? '',
+      staffId: json['staff_id'] as int?,
       emailVerified: json['email_verified'] as bool? ?? false,
       phoneVerified: json['phone_verified'] as bool? ?? false,
       accountStatus: AccountStatus.fromString(json['account_status'] as String?),
@@ -162,6 +166,7 @@ class UserModel {
       'last_name': lastName,
       'role': role.apiValue,
       'phone': phone,
+      if (staffId != null) 'staff_id': staffId,
       'email_verified': emailVerified,
       'phone_verified': phoneVerified,
       'account_status': accountStatus.apiValue,

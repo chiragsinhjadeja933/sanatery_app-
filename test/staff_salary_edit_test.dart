@@ -309,7 +309,7 @@ void main() {
     );
 
     testWidgets(
-      'Standard User cannot see compensation card or editable salary field in detail/form',
+      'USER role cannot see compensation card or editable salary field in detail/form',
       (tester) async {
         final staff = _sampleStaff();
         final repo = _FakeStaffRepository(staff);

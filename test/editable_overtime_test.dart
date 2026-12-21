@@ -213,7 +213,7 @@ void main() {
           false,
         );
 
-        // Unauthorized role (supervisor)
+        // Unauthorized role (employee)
         await tester.pumpWidget(
           MaterialApp(
             home: Scaffold(

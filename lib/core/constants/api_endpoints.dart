@@ -1,13 +1,26 @@
 class ApiEndpoints {
   // Default base URL. For Android Emulator: 'http://10.0.2.2:8000/api/'
   // For Windows/Localhost: 'http://127.0.0.1:8000/api/'
-  static const String defaultBaseUrl = 'http://127.0.0.1:8000/api/';
+  // In production, configure HTTPS URL via server settings or --dart-define=API_BASE_URL=...
+  static const String defaultBaseUrl = String.fromEnvironment(
+    'API_BASE_URL',
+    defaultValue: 'http://127.0.0.1:8000/api/',
+  );
 
-  // Auth & Accounts
-  static const String login = 'login/';
-  static const String tokenRefresh = 'token/refresh/';
-  static const String currentUser = 'me/';
+  // Firebase-backed Auth & Onboarding
+  static const String registerInit = 'auth/register/init/';
+  static const String emailOtpVerify = 'auth/email-otp/verify/';
+  static const String emailOtpResend = 'auth/email-otp/resend/';
+  static const String phoneSync = 'auth/phone/sync/';
+  static const String authStatus = 'auth/status/';
+  static const String login = 'auth/login/';
+  static const String logout = 'auth/logout/';
+  static const String currentUser = 'auth/me/';
   static const String users = 'users/';
+  static String userDetail(int id) => 'users/$id/';
+  static String activateUser(int id) => 'users/$id/activate/';
+  static String deactivateUser(int id) => 'users/$id/deactivate/';
+  static String updateUserRole(int id) => 'users/$id/role/';
 
   // Departments & Shifts
   static const String departments = 'departments/';
@@ -35,7 +48,7 @@ class ApiEndpoints {
   static const String payrollSummary = 'payroll/summary/';
   static const String generatePayroll = 'payroll/generate/';
   static String finalizePayroll(int id) => 'payroll/$id/finalize/';
-  static const String finalizeAllPayroll = 'payroll/finalize_all/';
+  static String finalizeAllPayroll = 'payroll/finalize_all/';
 
   // Dashboard
   static const String dashboardKpi = 'dashboard/kpi/';

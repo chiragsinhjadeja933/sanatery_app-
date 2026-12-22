@@ -111,7 +111,7 @@ class _EmailOtpScreenState extends ConsumerState<EmailOtpScreen> {
                     if (!authState.emailServiceConfigured)
                       const AuthMessageBanner(
                         message:
-                            'Backend email delivery (SMTP) is not yet configured. Ask your administrator to set EMAIL_HOST, EMAIL_HOST_USER, EMAIL_HOST_PASSWORD, and DEFAULT_FROM_EMAIL, then tap Resend Code.',
+                            'Backend email delivery is not yet configured. Ask your administrator to set BREVO_API_KEY (or SMTP) and DEFAULT_FROM_EMAIL on the server, then tap Resend Code.',
                         isWarning: true,
                       ),
                     if (authState.errorMessage != null)

@@ -55,10 +55,15 @@ def _hash_otp(otp_code: str, salt: str) -> str:
     return hmac.new(key, message, hashlib.sha256).hexdigest()
 
 
+def _clean_secret(value: str) -> str:
+    """Strips accidental newlines, tabs, and spaces from pasted API keys."""
+    return ''.join(str(value or '').split())
+
+
 def _is_brevo_configured() -> bool:
     return bool(
-        getattr(settings, 'BREVO_API_KEY', '')
-        and getattr(settings, 'DEFAULT_FROM_EMAIL', '')
+        _clean_secret(getattr(settings, 'BREVO_API_KEY', ''))
+        and getattr(settings, 'DEFAULT_FROM_EMAIL', '').strip()
     )
 
 
@@ -84,8 +89,8 @@ def _send_via_brevo_api(
     plain_message: str,
     full_name: str = '',
 ) -> None:
-    api_key = getattr(settings, 'BREVO_API_KEY', '').strip()
-    api_url = getattr(settings, 'BREVO_API_URL', 'https://api.brevo.com/v3/smtp/email').strip()
+    api_key = _clean_secret(getattr(settings, 'BREVO_API_KEY', ''))
+    api_url = _clean_secret(getattr(settings, 'BREVO_API_URL', 'https://api.brevo.com/v3/smtp/email'))
     sender_email = getattr(settings, 'DEFAULT_FROM_EMAIL', '').strip()
     timeout = getattr(settings, 'EMAIL_TIMEOUT', 15)
 
@@ -102,6 +107,7 @@ def _send_via_brevo_api(
             'accept': 'application/json',
             'api-key': api_key,
             'content-type': 'application/json',
+            'user-agent': 'sanatery-app-backend/1.0',
         },
         method='POST',
     )
@@ -109,15 +115,38 @@ def _send_via_brevo_api(
         with urllib_request.urlopen(req, timeout=timeout) as resp:
             status_code = getattr(resp, 'status', 200)
             if status_code < 200 or status_code >= 300:
+                logger.error(
+                    'Brevo email API unexpected status for recipient domain=%s: HTTP %s',
+                    recipient_email.split('@')[-1],
+                    status_code,
+                )
                 raise EmailDeliveryFailedError(
                     'Unable to deliver verification email. Please try again later.'
                 )
     except urllib_error.HTTPError as exc:
+        detail = ''
+        try:
+            raw_body = exc.read().decode('utf-8', errors='replace')[:300]
+            parsed = json.loads(raw_body)
+            if isinstance(parsed, dict):
+                detail = f"brevo_code={parsed.get('code', '')} msg={parsed.get('message', '')}"
+        except Exception:
+            detail = ''
         logger.error(
-            'Brevo email API failed for recipient domain=%s: HTTP %s',
+            'Brevo email API failed for recipient domain=%s sender=%s: HTTP %s %s',
             recipient_email.split('@')[-1],
+            sender_email.split('@')[-1],
             exc.code,
+            detail,
         )
+        if exc.code == 401:
+            raise EmailDeliveryFailedError(
+                'Email service authentication failed (check BREVO_API_KEY in server settings).'
+            ) from exc
+        if exc.code == 400:
+            raise EmailDeliveryFailedError(
+                'Email sender is not authorized by the email provider (verify DEFAULT_FROM_EMAIL in Brevo).'
+            ) from exc
         raise EmailDeliveryFailedError(
             'Unable to send verification email right now. Please try again shortly.'
         ) from exc
@@ -195,7 +224,7 @@ def issue_email_otp(user: User, ip_address: str | None = None) -> dict:
     if not is_email_delivery_configured():
         raise EmailDeliveryNotConfiguredError(
             'Email delivery service is not configured on the server. '
-            'Configure EMAIL_HOST, EMAIL_HOST_USER, EMAIL_HOST_PASSWORD, and DEFAULT_FROM_EMAIL.'
+            'Configure BREVO_API_KEY (or EMAIL_HOST/EMAIL_HOST_USER/EMAIL_HOST_PASSWORD) and DEFAULT_FROM_EMAIL.'
         )
 
     now = timezone.now()
@@ -247,7 +276,8 @@ def issue_email_otp(user: User, ip_address: str | None = None) -> dict:
             full_name=user.display_name,
         )
     except Exception:
-        EmailOTP.objects.filter(pk=otp_record.pk).update(is_invalidated=True)
+        # Remove undelivered record so a provider outage does not trigger a false 60s lockout.
+        EmailOTP.objects.filter(pk=otp_record.pk).delete()
         raise
 
     logger.info('Issued email OTP record_id=%s for user_id=%s', otp_record.pk, user.pk)

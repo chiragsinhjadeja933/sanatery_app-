@@ -393,16 +393,18 @@ class AuthNotifier extends StateNotifier<AuthState> {
         return true;
       }
 
-      if (res.code == 'email_service_not_configured' && res.data != null) {
+      if ((res.code == 'email_service_not_configured' ||
+              res.code == 'email_delivery_failed') &&
+          res.data != null) {
         state = AuthState(
           status: AuthStatus.pendingEmailVerification,
           user: res.data!.user,
           baseUrl: baseUrl,
           pendingEmail: email.trim().toLowerCase(),
           pendingPhone: phoneE164,
-          emailVerified: false,
-          phoneVerified: false,
-          emailServiceConfigured: false,
+          emailVerified: res.data!.emailVerified,
+          phoneVerified: res.data!.phoneVerified,
+          emailServiceConfigured: res.data!.emailServiceConfigured,
           errorMessage: res.message,
         );
         return false;
@@ -467,14 +469,18 @@ class AuthNotifier extends StateNotifier<AuthState> {
       return true;
     }
 
-    if (res.code == 'email_service_not_configured' && res.data != null) {
+    if ((res.code == 'email_service_not_configured' ||
+            res.code == 'email_delivery_failed') &&
+        res.data != null) {
       state = AuthState(
         status: AuthStatus.pendingEmailVerification,
         user: res.data!.user,
         baseUrl: baseUrl,
         pendingEmail: email,
         pendingPhone: phoneE164,
-        emailServiceConfigured: false,
+        emailVerified: res.data!.emailVerified,
+        phoneVerified: res.data!.phoneVerified,
+        emailServiceConfigured: res.data!.emailServiceConfigured,
         errorMessage: res.message,
       );
       return false;

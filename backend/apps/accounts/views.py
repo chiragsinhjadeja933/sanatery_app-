@@ -502,11 +502,19 @@ class RegisterInitView(APIView):
             except OTPRateLimitError as exc:
                 return _error(str(exc), status.HTTP_429_TOO_MANY_REQUESTS, code='otp_rate_limited')
             except EmailDeliveryFailedError as exc:
-                return _error(
-                    str(exc),
-                    status.HTTP_503_SERVICE_UNAVAILABLE,
-                    code='email_delivery_failed',
-                    errors={'user_status': user.account_status},
+                return Response(
+                    {
+                        'success': False,
+                        'code': 'email_delivery_failed',
+                        'message': str(exc),
+                        'data': {
+                            'user': UserSerializer(user).data,
+                            'otp_sent': False,
+                            'email_service_configured': is_email_delivery_configured(),
+                        },
+                        'errors': {'email': [str(exc)], 'user_status': user.account_status},
+                    },
+                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
                 )
 
         return _success(
@@ -554,7 +562,19 @@ class EmailOTPResendView(APIView):
         except OTPRateLimitError as exc:
             return _error(str(exc), status.HTTP_429_TOO_MANY_REQUESTS, code='otp_rate_limited')
         except EmailDeliveryFailedError as exc:
-            return _error(str(exc), status.HTTP_503_SERVICE_UNAVAILABLE, code='email_delivery_failed')
+            return Response(
+                {
+                    'success': False,
+                    'code': 'email_delivery_failed',
+                    'message': str(exc),
+                    'data': {
+                        'otp_sent': False,
+                        'email_service_configured': is_email_delivery_configured(),
+                    },
+                    'errors': {'email': [str(exc)]},
+                },
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
         except OTPServiceError as exc:
             return _error(str(exc), status.HTTP_400_BAD_REQUEST, code='otp_error')
 

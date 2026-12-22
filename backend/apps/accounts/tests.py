@@ -519,7 +519,7 @@ class FirebaseAuthenticationSystemTests(TestCase):
     @override_settings(
         EMAIL_BACKEND='django.core.mail.backends.smtp.EmailBackend',
         EMAIL_HOST='',
-        BREVO_API_KEY='xkeysib-test-brevo-key',
+        BREVO_API_KEY='xkeysib-\ntest-brevo-key  \r\n',
         DEFAULT_FROM_EMAIL='sender@sanatery.test',
     )
     @patch('apps.accounts.otp_service.urllib_request.urlopen')
@@ -539,8 +539,43 @@ class FirebaseAuthenticationSystemTests(TestCase):
         self.assertTrue(res.data.get('data', {}).get('otp_sent'))
         self.assertTrue(mock_urlopen.called)
         sent_req = mock_urlopen.call_args.args[0]
+        # Newlines/spaces pasted into Render env vars must be stripped before sending HTTP header
         self.assertEqual(sent_req.get_header('Api-key'), 'xkeysib-test-brevo-key')
         self.assertNotIn('otp', str(res.data).lower().replace('otp_sent', ''))
+
+    @override_settings(
+        EMAIL_BACKEND='django.core.mail.backends.smtp.EmailBackend',
+        EMAIL_HOST='',
+        BREVO_API_KEY='xkeysib-bad-key',
+        DEFAULT_FROM_EMAIL='sender@sanatery.test',
+    )
+    @patch('apps.accounts.otp_service.urllib_request.urlopen')
+    @patch('apps.accounts.authentication.verify_firebase_id_token')
+    def test_brevo_delivery_failure_returns_user_for_resend_screen(self, mock_verify, mock_urlopen):
+        from io import BytesIO
+        from urllib.error import HTTPError
+
+        mock_urlopen.side_effect = HTTPError(
+            url='https://api.brevo.com/v3/smtp/email',
+            code=401,
+            msg='Unauthorized',
+            hdrs=None,
+            fp=BytesIO(b'{"code":"unauthorized","message":"Key not found"}'),
+        )
+        mock_verify.return_value = {'uid': 'uid-brevo-fail', 'email': 'brevofail@sanatery.test'}
+
+        res = self.client.post(
+            '/api/auth/register/init/',
+            {'full_name': 'Brevo Fail User', 'phone': '9876543227'},
+            format='json',
+            **self._auth_header('tok'),
+        )
+        self.assertEqual(res.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+        self.assertEqual(res.data.get('code'), 'email_delivery_failed')
+        self.assertIn('user', res.data.get('data', {}))
+        self.assertFalse(res.data['data'].get('otp_sent'))
+        self.assertTrue(res.data['data'].get('email_service_configured'))
+        self.assertEqual(EmailOTP.objects.filter(email='brevofail@sanatery.test').count(), 0)
 
     def test_sensitive_data_log_filter(self):
         import logging
@@ -551,10 +586,11 @@ class FirebaseAuthenticationSystemTests(TestCase):
             level=logging.INFO,
             pathname=__file__,
             lineno=1,
-            msg='Authorization: Bearer eyJhbGciOiJSUzI1NiJ9.secret otp="123456"',
+            msg='Authorization: Bearer eyJhbGciOiJSUzI1NiJ9.secret otp="123456" key=xkeysib-abcdef123456',
             args=(),
             exc_info=None,
         )
         flt.filter(record)
         self.assertNotIn('eyJhbGciOiJSUzI1NiJ9', record.getMessage())
         self.assertNotIn('123456', record.getMessage())
+        self.assertNotIn('abcdef123456', record.getMessage())

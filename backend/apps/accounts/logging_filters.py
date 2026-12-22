@@ -3,7 +3,8 @@ import re
 
 _REDACT_PATTERNS = [
     (re.compile(r'(Bearer\s+)[A-Za-z0-9\-._~+/]+=*', re.IGNORECASE), r'\1[REDACTED]'),
-    (re.compile(r'("?(?:otp|code|password|token|id_token|secret|api_key)"?\s*[:=]\s*"?)[^"\s,&}]+', re.IGNORECASE), r'\1[REDACTED]'),
+    (re.compile(r'xkeysib-[A-Za-z0-9\-_]+', re.IGNORECASE), 'xkeysib-[REDACTED]'),
+    (re.compile(r'("?(?:otp|code|password|token|id_token|secret|api_key|api-key)"?\s*[:=]\s*"?)[^"\s,&}]+', re.IGNORECASE), r'\1[REDACTED]'),
 ]
 
 

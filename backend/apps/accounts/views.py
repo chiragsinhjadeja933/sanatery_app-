@@ -851,15 +851,36 @@ class FirebaseLoginView(APIView):
             )
 
         if user.account_status == User.AccountStatus.PENDING_VERIFICATION:
+            otp_sent = False
+            otp_meta: dict = {}
+            message = 'Please complete email and phone verification before signing in.'
+            email_configured = is_email_delivery_configured()
+
+            if not user.email_verified and email_configured:
+                try:
+                    otp_meta = issue_email_otp(user, ip_address=_client_ip(request))
+                    otp_sent = True
+                    message = 'A 6-digit verification code has been sent to your email. Enter it below to continue.'
+                except OTPCooldownError as exc:
+                    otp_meta = {'retry_after_seconds': exc.retry_after}
+                    message = str(exc)
+                except OTPRateLimitError as exc:
+                    message = str(exc)
+                except (EmailDeliveryNotConfiguredError, EmailDeliveryFailedError) as exc:
+                    message = str(exc)
+
             return Response(
                 {
                     'success': False,
                     'code': 'account_pending_verification',
-                    'message': 'Please complete email and phone verification before signing in.',
+                    'message': message,
                     'data': {
                         'status': user.account_status,
                         'email_verified': user.email_verified,
                         'phone_verified': user.phone_verified,
+                        'otp_sent': otp_sent,
+                        'email_service_configured': email_configured,
+                        **otp_meta,
                         'user': UserSerializer(user).data,
                     },
                     'errors': {'account': ['Verification incomplete.']},

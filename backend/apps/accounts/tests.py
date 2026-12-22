@@ -577,6 +577,43 @@ class FirebaseAuthenticationSystemTests(TestCase):
         self.assertTrue(res.data['data'].get('email_service_configured'))
         self.assertEqual(EmailOTP.objects.filter(email='brevofail@sanatery.test').count(), 0)
 
+    @override_settings(
+        EMAIL_BACKEND='django.core.mail.backends.smtp.EmailBackend',
+        EMAIL_HOST='',
+        BREVO_API_KEY='xkeysib-login-test-key',
+        DEFAULT_FROM_EMAIL='sender@sanatery.test',
+    )
+    @patch('apps.accounts.otp_service.urllib_request.urlopen')
+    @patch('apps.accounts.authentication.verify_firebase_id_token')
+    def test_login_pending_unverified_email_auto_sends_brevo_otp(self, mock_verify, mock_urlopen):
+        mock_resp = mock_urlopen.return_value.__enter__.return_value
+        mock_resp.status = 201
+        pending = User.objects.create_user(
+            username='pending_login_user',
+            email='pendinglogin@sanatery.test',
+            phone='+919876543228',
+            firebase_uid='uid-pending-login',
+            role=User.Role.USER,
+            email_verified=False,
+            phone_verified=False,
+            account_status=User.AccountStatus.PENDING_VERIFICATION,
+            is_active=False,
+        )
+        mock_verify.return_value = {'uid': pending.firebase_uid, 'email': pending.email}
+
+        res = self.client.post('/api/auth/login/', **self._auth_header('tok'))
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(res.data.get('code'), 'account_pending_verification')
+        self.assertTrue(res.data.get('data', {}).get('otp_sent'))
+        self.assertTrue(mock_urlopen.called)
+
+        # Second immediate login hits cooldown safely (still returns 403 pending, no crash)
+        res2 = self.client.post('/api/auth/login/', **self._auth_header('tok'))
+        self.assertEqual(res2.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(res2.data.get('code'), 'account_pending_verification')
+        self.assertFalse(res2.data.get('data', {}).get('otp_sent'))
+        self.assertIn('retry_after_seconds', res2.data.get('data', {}))
+
     def test_sensitive_data_log_filter(self):
         import logging
 

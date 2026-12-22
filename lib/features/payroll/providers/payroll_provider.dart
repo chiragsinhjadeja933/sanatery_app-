@@ -52,7 +52,9 @@ class PayrollState {
     return PayrollState(
       month: month ?? this.month,
       year: year ?? this.year,
-      departmentId: clearDepartment ? null : (departmentId ?? this.departmentId),
+      departmentId: clearDepartment
+          ? null
+          : (departmentId ?? this.departmentId),
       payrolls: payrolls ?? this.payrolls,
       summary: summary ?? this.summary,
       isLoading: isLoading ?? this.isLoading,
@@ -89,7 +91,9 @@ class PayrollNotifier extends StateNotifier<PayrollState> {
     if (payrollRes.success) {
       state = state.copyWith(
         payrolls: payrollRes.data as List<PayrollModel>,
-        summary: summaryRes.success ? summaryRes.data as PayrollSummaryModel : state.summary,
+        summary: summaryRes.success
+            ? summaryRes.data as PayrollSummaryModel
+            : state.summary,
         isLoading: false,
       );
     } else {
@@ -138,11 +142,12 @@ class PayrollNotifier extends StateNotifier<PayrollState> {
       await loadPayrollData();
       return true;
     }
+    state = state.copyWith(errorMessage: response.message);
     return false;
   }
 
   Future<bool> finalizeAllPayrolls() async {
-    state = state.copyWith(isGenerating: true);
+    state = state.copyWith(isGenerating: true, clearError: true);
     final response = await _repository.finalizeAllPayrolls(
       month: state.month,
       year: state.year,
@@ -154,6 +159,7 @@ class PayrollNotifier extends StateNotifier<PayrollState> {
       await loadPayrollData();
       return true;
     }
+    state = state.copyWith(errorMessage: response.message);
     return false;
   }
 }
@@ -162,8 +168,9 @@ final payrollRepositoryProvider = Provider<PayrollRepository>((ref) {
   return PayrollRepository();
 });
 
-final payrollProvider =
-    StateNotifierProvider<PayrollNotifier, PayrollState>((ref) {
+final payrollProvider = StateNotifierProvider<PayrollNotifier, PayrollState>((
+  ref,
+) {
   final repository = ref.watch(payrollRepositoryProvider);
   return PayrollNotifier(repository);
 });

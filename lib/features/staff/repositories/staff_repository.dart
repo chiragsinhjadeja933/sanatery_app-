@@ -14,9 +14,7 @@ class StaffRepository {
     int? page,
     int pageSize = 100,
   }) async {
-    final queryParams = <String, dynamic>{
-      'page_size': pageSize,
-    };
+    final queryParams = <String, dynamic>{'page_size': pageSize};
     if (page != null) queryParams['page'] = page;
     if (search != null && search.isNotEmpty) queryParams['search'] = search;
     if (departmentId != null) queryParams['department'] = departmentId;
@@ -32,7 +30,8 @@ class StaffRepository {
       List<dynamic> listData = [];
       if (response.data is List) {
         listData = response.data as List;
-      } else if (response.data is Map<String, dynamic> && response.data['results'] != null) {
+      } else if (response.data is Map<String, dynamic> &&
+          response.data['results'] != null) {
         listData = response.data['results'] as List;
       }
 
@@ -43,6 +42,21 @@ class StaffRepository {
     }
 
     return ApiResponse.error(response.message, errors: response.errors);
+  }
+
+  Future<ApiResponse<StaffModel>> getMyProfile() async {
+    final response = await _apiClient.get<Map<String, dynamic>>(
+      ApiEndpoints.myStaff,
+    );
+
+    if (response.success && response.data != null) {
+      return ApiResponse.success(StaffModel.fromJson(response.data!));
+    }
+    return ApiResponse.error(
+      response.message,
+      errors: response.errors,
+      statusCode: response.statusCode,
+    );
   }
 
   Future<ApiResponse<StaffModel>> getStaffDetail(int id) async {
@@ -68,7 +82,10 @@ class StaffRepository {
     return ApiResponse.error(response.message, errors: response.errors);
   }
 
-  Future<ApiResponse<StaffModel>> updateStaff(int id, Map<String, dynamic> data) async {
+  Future<ApiResponse<StaffModel>> updateStaff(
+    int id,
+    Map<String, dynamic> data,
+  ) async {
     final response = await _apiClient.patch<Map<String, dynamic>>(
       ApiEndpoints.staffDetail(id),
       data: data,
@@ -100,5 +117,9 @@ class StaffRepository {
       return ApiResponse.success(StaffModel.fromJson(response.data!));
     }
     return ApiResponse.error(response.message, errors: response.errors);
+  }
+
+  Future<ApiResponse<void>> deleteStaff(int id) async {
+    return _apiClient.delete(ApiEndpoints.staffDetail(id));
   }
 }

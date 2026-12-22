@@ -3,7 +3,9 @@ class PayrollModel {
   final int staffId;
   final String employeeCode;
   final String staffName;
+  final String phone;
   final String departmentName;
+  final String designation;
   final String shiftName;
   final int month;
   final int year;
@@ -12,11 +14,14 @@ class PayrollModel {
   final double daysHalfDay;
   final double daysAbsent;
   final double daysLeave;
+  final double paidDays;
   final double overtimeHours;
-  final double overtimeRate;
   final double overtimeAmount;
+  final double overtimePaymentAmount;
   final double baseSalary;
+  final double basePayable;
   final double calculatedEarnedSalary;
+  final double attendanceDeduction;
   final double advanceDeduction;
   final double otherDeductions;
   final double otherBonuses;
@@ -24,6 +29,7 @@ class PayrollModel {
   final double netSalary;
   final String status;
   final bool isFinalized;
+  final String? generatedAt;
   final String? finalizedAt;
 
   PayrollModel({
@@ -31,7 +37,9 @@ class PayrollModel {
     required this.staffId,
     required this.employeeCode,
     required this.staffName,
+    this.phone = '',
     required this.departmentName,
+    this.designation = '',
     required this.shiftName,
     required this.month,
     required this.year,
@@ -40,11 +48,14 @@ class PayrollModel {
     required this.daysHalfDay,
     required this.daysAbsent,
     required this.daysLeave,
+    required this.paidDays,
     required this.overtimeHours,
-    required this.overtimeRate,
     required this.overtimeAmount,
+    double? overtimePaymentAmount,
     required this.baseSalary,
+    required this.basePayable,
     required this.calculatedEarnedSalary,
+    required this.attendanceDeduction,
     required this.advanceDeduction,
     required this.otherDeductions,
     required this.otherBonuses,
@@ -52,36 +63,128 @@ class PayrollModel {
     required this.netSalary,
     required this.status,
     required this.isFinalized,
+    this.generatedAt,
     this.finalizedAt,
-  });
+  }) : overtimePaymentAmount = overtimePaymentAmount ?? overtimeAmount;
+
+  static int _requireInt(Map<String, dynamic> json, String key) {
+    final val = json[key];
+    if (val is int) return val;
+    if (val is num) return val.toInt();
+    if (val is String) {
+      final parsed = num.tryParse(val);
+      if (parsed != null) return parsed.toInt();
+    }
+    throw FormatException(
+      'Missing or invalid integer field "$key" in payroll payload.',
+    );
+  }
+
+  static double _requireDouble(Map<String, dynamic> json, String key) {
+    if (!json.containsKey(key) || json[key] == null) {
+      throw FormatException(
+        'Missing required numeric field "$key" in payroll payload.',
+      );
+    }
+    final val = json[key];
+    if (val is num) return val.toDouble();
+    final parsed = double.tryParse(val.toString());
+    if (parsed == null) {
+      throw FormatException('Invalid numeric field "$key" in payroll payload.');
+    }
+    return parsed;
+  }
+
+  static String _requireString(Map<String, dynamic> json, String key) {
+    final val = json[key];
+    if (val is String && val.isNotEmpty) return val;
+    throw FormatException(
+      'Missing or empty string field "$key" in payroll payload.',
+    );
+  }
+
+  static bool _requireBool(Map<String, dynamic> json, String key) {
+    final val = json[key];
+    if (val is bool) return val;
+    throw FormatException(
+      'Missing or invalid boolean field "$key" in payroll payload.',
+    );
+  }
+
+  static int _requireWorkingDays(Map<String, dynamic> json) {
+    if (json['total_working_days'] != null) {
+      return _requireInt(json, 'total_working_days');
+    }
+    if (json['payroll_days'] != null) {
+      return _requireDouble(json, 'payroll_days').round();
+    }
+    throw const FormatException(
+      'Missing required working-days field ("total_working_days" or "payroll_days") in payroll payload.',
+    );
+  }
+
+  static double _requireEarnedPay(Map<String, dynamic> json) {
+    if (json.containsKey('base_payable') && json['base_payable'] != null) {
+      return _requireDouble(json, 'base_payable');
+    }
+    if (json.containsKey('calculated_earned_salary') &&
+        json['calculated_earned_salary'] != null) {
+      return _requireDouble(json, 'calculated_earned_salary');
+    }
+    throw const FormatException(
+      'Missing required earned-pay field ("base_payable" or "calculated_earned_salary") in payroll payload.',
+    );
+  }
+
+  static double _requireOvertimePayment(Map<String, dynamic> json) {
+    if (json.containsKey('overtime_payment_amount') &&
+        json['overtime_payment_amount'] != null) {
+      return _requireDouble(json, 'overtime_payment_amount');
+    }
+    if (json.containsKey('overtime_amount') &&
+        json['overtime_amount'] != null) {
+      return _requireDouble(json, 'overtime_amount');
+    }
+    throw const FormatException(
+      'Missing required overtime payment field ("overtime_payment_amount" or "overtime_amount") in payroll payload.',
+    );
+  }
 
   factory PayrollModel.fromJson(Map<String, dynamic> json) {
+    final earnedPay = _requireEarnedPay(json);
+    final otPay = _requireOvertimePayment(json);
     return PayrollModel(
-      id: json['id'] as int? ?? 0,
-      staffId: json['staff'] as int? ?? 0,
-      employeeCode: json['employee_code'] as String? ?? '',
-      staffName: json['staff_name'] as String? ?? 'Employee',
-      departmentName: json['department_name'] as String? ?? 'General',
-      shiftName: json['shift_name'] as String? ?? 'None',
-      month: json['month'] as int? ?? 1,
-      year: json['year'] as int? ?? 2026,
-      totalWorkingDays: json['total_working_days'] as int? ?? 30,
-      daysPresent: double.tryParse(json['days_present']?.toString() ?? '0') ?? 0.0,
-      daysHalfDay: double.tryParse(json['days_half_day']?.toString() ?? '0') ?? 0.0,
-      daysAbsent: double.tryParse(json['days_absent']?.toString() ?? '0') ?? 0.0,
-      daysLeave: double.tryParse(json['days_leave']?.toString() ?? '0') ?? 0.0,
-      overtimeHours: double.tryParse(json['overtime_hours']?.toString() ?? '0') ?? 0.0,
-      overtimeRate: double.tryParse(json['overtime_rate']?.toString() ?? '0') ?? 0.0,
-      overtimeAmount: double.tryParse(json['overtime_amount']?.toString() ?? '0') ?? 0.0,
-      baseSalary: double.tryParse(json['base_salary']?.toString() ?? '0') ?? 0.0,
-      calculatedEarnedSalary: double.tryParse(json['calculated_earned_salary']?.toString() ?? '0') ?? 0.0,
-      advanceDeduction: double.tryParse(json['advance_deduction']?.toString() ?? '0') ?? 0.0,
-      otherDeductions: double.tryParse(json['other_deductions']?.toString() ?? '0') ?? 0.0,
-      otherBonuses: double.tryParse(json['other_bonuses']?.toString() ?? '0') ?? 0.0,
-      grossSalary: double.tryParse(json['gross_salary']?.toString() ?? '0') ?? 0.0,
-      netSalary: double.tryParse(json['net_salary']?.toString() ?? '0') ?? 0.0,
-      status: json['status'] as String? ?? 'DRAFT',
-      isFinalized: json['is_finalized'] as bool? ?? false,
+      id: _requireInt(json, 'id'),
+      staffId: _requireInt(json, 'staff'),
+      employeeCode: _requireString(json, 'employee_code'),
+      staffName: _requireString(json, 'staff_name'),
+      phone: json['phone'] as String? ?? '',
+      departmentName: _requireString(json, 'department_name'),
+      designation: json['designation'] as String? ?? '',
+      shiftName: (json['shift_name'] as String?) ?? 'Unassigned',
+      month: _requireInt(json, 'month'),
+      year: _requireInt(json, 'year'),
+      totalWorkingDays: _requireWorkingDays(json),
+      daysPresent: _requireDouble(json, 'days_present'),
+      daysHalfDay: _requireDouble(json, 'days_half_day'),
+      daysAbsent: _requireDouble(json, 'days_absent'),
+      daysLeave: _requireDouble(json, 'days_leave'),
+      paidDays: _requireDouble(json, 'paid_days'),
+      overtimeHours: _requireDouble(json, 'overtime_hours'),
+      overtimeAmount: otPay,
+      overtimePaymentAmount: otPay,
+      baseSalary: _requireDouble(json, 'base_salary'),
+      basePayable: earnedPay,
+      calculatedEarnedSalary: earnedPay,
+      attendanceDeduction: _requireDouble(json, 'attendance_deduction'),
+      advanceDeduction: _requireDouble(json, 'advance_deduction'),
+      otherDeductions: _requireDouble(json, 'other_deductions'),
+      otherBonuses: _requireDouble(json, 'other_bonuses'),
+      grossSalary: _requireDouble(json, 'gross_salary'),
+      netSalary: _requireDouble(json, 'net_salary'),
+      status: _requireString(json, 'status'),
+      isFinalized: _requireBool(json, 'is_finalized'),
+      generatedAt: json['generated_at'] as String?,
       finalizedAt: json['finalized_at'] as String?,
     );
   }
@@ -112,15 +215,21 @@ class PayrollSummaryModel {
 
   factory PayrollSummaryModel.fromJson(Map<String, dynamic> json) {
     return PayrollSummaryModel(
-      month: json['month'] as int? ?? 1,
-      year: json['year'] as int? ?? 2026,
-      totalRecords: json['total_records'] as int? ?? 0,
-      draftCount: json['draft_count'] as int? ?? 0,
-      finalizedCount: json['finalized_count'] as int? ?? 0,
-      totalNetSalary: double.tryParse(json['total_net_salary']?.toString() ?? '0') ?? 0.0,
-      totalGrossSalary: double.tryParse(json['total_gross_salary']?.toString() ?? '0') ?? 0.0,
-      totalAdvanceDeductions: double.tryParse(json['total_advance_deductions']?.toString() ?? '0') ?? 0.0,
-      totalOvertimeAmount: double.tryParse(json['total_overtime_amount']?.toString() ?? '0') ?? 0.0,
+      month: PayrollModel._requireInt(json, 'month'),
+      year: PayrollModel._requireInt(json, 'year'),
+      totalRecords: PayrollModel._requireInt(json, 'total_records'),
+      draftCount: PayrollModel._requireInt(json, 'draft_count'),
+      finalizedCount: PayrollModel._requireInt(json, 'finalized_count'),
+      totalNetSalary: PayrollModel._requireDouble(json, 'total_net_salary'),
+      totalGrossSalary: PayrollModel._requireDouble(json, 'total_gross_salary'),
+      totalAdvanceDeductions: PayrollModel._requireDouble(
+        json,
+        'total_advance_deductions',
+      ),
+      totalOvertimeAmount: PayrollModel._requireDouble(
+        json,
+        'total_overtime_amount',
+      ),
     );
   }
 }

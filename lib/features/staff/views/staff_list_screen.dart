@@ -5,6 +5,7 @@ import '../../../core/widgets/empty_state_view.dart';
 import '../../../core/widgets/error_view.dart';
 import '../../../core/widgets/status_badge.dart';
 import '../../auth/providers/auth_provider.dart';
+import '../../auth/providers/user_provider.dart';
 import '../../departments/providers/department_provider.dart';
 import '../models/staff_model.dart';
 import '../providers/staff_provider.dart';
@@ -20,6 +21,18 @@ class StaffListScreen extends ConsumerWidget {
     final deptState = ref.watch(departmentProvider);
     final authState = ref.watch(authProvider);
     final isManagerOrAdmin = authState.user?.isManagerOrAdmin ?? false;
+    final isAdmin = authState.user?.isAdmin ?? false;
+    final unlinkedUsers = isManagerOrAdmin
+        ? ref
+            .watch(userProvider)
+            .users
+            .where(
+              (u) =>
+                  u.staffId == null &&
+                  (u.isUser || (isAdmin && u.isManager)),
+            )
+            .toList()
+        : const [];
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -34,6 +47,7 @@ class StaffListScreen extends ConsumerWidget {
       ),
       floatingActionButton: isManagerOrAdmin
           ? FloatingActionButton.extended(
+              heroTag: 'fab_add_staff',
               backgroundColor: AppColors.primary,
               foregroundColor: Colors.white,
               icon: const Icon(Icons.person_add_alt_1_rounded),
@@ -56,13 +70,17 @@ class StaffListScreen extends ConsumerWidget {
               children: [
                 // Search Input
                 TextField(
-                  onChanged: (val) => ref.read(staffProvider.notifier).updateSearch(val),
+                  onChanged: (val) =>
+                      ref.read(staffProvider.notifier).updateSearch(val),
                   decoration: InputDecoration(
-                    hintText: 'Search by name, code (EMP001), designation...',
+                    hintText: 'Search by name, employee code, or designation...',
                     prefixIcon: const Icon(Icons.search, size: 20),
                     filled: true,
                     fillColor: AppColors.background,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 12,
+                    ),
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(12),
                       borderSide: const BorderSide(color: AppColors.cardBorder),
@@ -85,15 +103,20 @@ class StaffListScreen extends ConsumerWidget {
                         selected: staffState.filter.departmentId == null,
                         selectedColor: AppColors.primary,
                         labelStyle: TextStyle(
-                          color: staffState.filter.departmentId == null ? Colors.white : AppColors.textPrimary,
+                          color: staffState.filter.departmentId == null
+                              ? Colors.white
+                              : AppColors.textPrimary,
                           fontWeight: FontWeight.w600,
                           fontSize: 12,
                         ),
-                        onSelected: (_) => ref.read(staffProvider.notifier).updateDepartmentFilter(null),
+                        onSelected: (_) => ref
+                            .read(staffProvider.notifier)
+                            .updateDepartmentFilter(null),
                       ),
                       const SizedBox(width: 8),
                       ...deptState.departments.map((dept) {
-                        final isSelected = staffState.filter.departmentId == dept.id;
+                        final isSelected =
+                            staffState.filter.departmentId == dept.id;
                         return Padding(
                           padding: const EdgeInsets.only(right: 8),
                           child: FilterChip(
@@ -101,11 +124,17 @@ class StaffListScreen extends ConsumerWidget {
                             selected: isSelected,
                             selectedColor: AppColors.primary,
                             labelStyle: TextStyle(
-                              color: isSelected ? Colors.white : AppColors.textPrimary,
+                              color: isSelected
+                                  ? Colors.white
+                                  : AppColors.textPrimary,
                               fontWeight: FontWeight.w600,
                               fontSize: 12,
                             ),
-                            onSelected: (_) => ref.read(staffProvider.notifier).updateDepartmentFilter(isSelected ? null : dept.id),
+                            onSelected: (_) => ref
+                                .read(staffProvider.notifier)
+                                .updateDepartmentFilter(
+                                  isSelected ? null : dept.id,
+                                ),
                           ),
                         );
                       }),
@@ -118,6 +147,81 @@ class StaffListScreen extends ConsumerWidget {
 
           const Divider(height: 1),
 
+          // Registered USER accounts not yet added to Staff Directory (Admin & Manager, real DB rows)
+          if (isManagerOrAdmin && unlinkedUsers.isNotEmpty)
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: AppColors.infoLight.withAlpha(140),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: AppColors.info.withAlpha(70)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    isAdmin
+                        ? 'Managers & Users Pending Staff Entry (${unlinkedUsers.length})'
+                        : 'Registered Users Pending Staff Entry (${unlinkedUsers.length})',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.infoDark,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  ...unlinkedUsers.map(
+                    (u) => Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '${u.fullName} (${u.role.displayName})${u.phone.isNotEmpty ? " • ${u.phone}" : ""}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.textPrimary,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          OutlinedButton.icon(
+                            onPressed: () {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => StaffFormScreen(
+                                    linkedUserId: u.id,
+                                    initialFullName: u.fullName,
+                                    initialPhone: u.phone,
+                                    initialDesignation:
+                                        u.isManager ? 'Manager' : null,
+                                    initialDepartmentName:
+                                        u.isManager ? 'Manager' : null,
+                                  ),
+                                ),
+                              );
+                            },
+                            icon: const Icon(Icons.person_add_outlined, size: 15),
+                            label: const Text('Add to Staff', style: TextStyle(fontSize: 12)),
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              backgroundColor: Colors.white,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
           // Staff List Content
           Expanded(
             child: Builder(
@@ -126,23 +230,28 @@ class StaffListScreen extends ConsumerWidget {
                   return const Center(child: CircularProgressIndicator());
                 }
 
-                if (staffState.errorMessage != null && staffState.staffList.isEmpty) {
+                if (staffState.errorMessage != null &&
+                    staffState.staffList.isEmpty) {
                   return ErrorView(
                     message: staffState.errorMessage!,
-                    onRetry: () => ref.read(staffProvider.notifier).fetchStaffList(),
+                    onRetry: () =>
+                        ref.read(staffProvider.notifier).fetchStaffList(),
                   );
                 }
 
                 if (staffState.staffList.isEmpty) {
                   return EmptyStateView(
                     title: 'No Staff Found',
-                    message: 'No employee records matching your current filter criteria.',
+                    message:
+                        'No employee records matching your current filter criteria.',
                     buttonText: isManagerOrAdmin ? 'Register Employee' : null,
                     onButtonPressed: isManagerOrAdmin
                         ? () {
                             Navigator.push(
                               context,
-                              MaterialPageRoute(builder: (_) => const StaffFormScreen()),
+                              MaterialPageRoute(
+                                builder: (_) => const StaffFormScreen(),
+                              ),
                             );
                           }
                         : null,
@@ -150,7 +259,8 @@ class StaffListScreen extends ConsumerWidget {
                 }
 
                 return RefreshIndicator(
-                  onRefresh: () => ref.read(staffProvider.notifier).fetchStaffList(),
+                  onRefresh: () =>
+                      ref.read(staffProvider.notifier).fetchStaffList(),
                   child: ListView.separated(
                     padding: const EdgeInsets.all(16),
                     itemCount: staffState.staffList.length,
@@ -174,7 +284,9 @@ class StaffListScreen extends ConsumerWidget {
       onTap: () {
         Navigator.push(
           context,
-          MaterialPageRoute(builder: (_) => StaffDetailScreen(staffId: staff.id)),
+          MaterialPageRoute(
+            builder: (_) => StaffDetailScreen(staffId: staff.id),
+          ),
         );
       },
       borderRadius: BorderRadius.circular(16),
@@ -200,7 +312,9 @@ class StaffListScreen extends ConsumerWidget {
               radius: 24,
               backgroundColor: AppColors.primary.withAlpha(20),
               child: Text(
-                staff.fullName.isNotEmpty ? staff.fullName[0].toUpperCase() : 'E',
+                staff.fullName.isNotEmpty
+                    ? staff.fullName[0].toUpperCase()
+                    : 'E',
                 style: const TextStyle(
                   fontSize: 18,
                   fontWeight: FontWeight.w700,
@@ -237,7 +351,10 @@ class StaffListScreen extends ConsumerWidget {
                   Row(
                     children: [
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
                         decoration: BoxDecoration(
                           color: AppColors.background,
                           borderRadius: BorderRadius.circular(6),
@@ -266,18 +383,32 @@ class StaffListScreen extends ConsumerWidget {
                   const SizedBox(height: 8),
                   Row(
                     children: [
-                      const Icon(Icons.domain_outlined, size: 14, color: AppColors.textTertiary),
+                      const Icon(
+                        Icons.domain_outlined,
+                        size: 14,
+                        color: AppColors.textTertiary,
+                      ),
                       const SizedBox(width: 4),
                       Text(
                         staff.departmentName,
-                        style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppColors.textSecondary,
+                        ),
                       ),
                       const SizedBox(width: 12),
-                      const Icon(Icons.schedule_outlined, size: 14, color: AppColors.textTertiary),
+                      const Icon(
+                        Icons.schedule_outlined,
+                        size: 14,
+                        color: AppColors.textTertiary,
+                      ),
                       const SizedBox(width: 4),
                       Text(
                         staff.shiftName ?? 'No Shift',
-                        style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppColors.textSecondary,
+                        ),
                       ),
                     ],
                   ),

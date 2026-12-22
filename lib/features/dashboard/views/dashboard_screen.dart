@@ -9,6 +9,8 @@ import '../../../core/widgets/status_badge.dart';
 import '../../advances/views/add_advance_modal.dart';
 import '../../attendance/views/daily_roster_screen.dart';
 import '../../auth/providers/auth_provider.dart';
+import '../../auth/providers/user_provider.dart';
+import '../../auth/views/users_screen.dart';
 import '../../departments/views/departments_screen.dart';
 import '../../shifts/views/shifts_screen.dart';
 import '../../staff/views/staff_form_screen.dart';
@@ -29,6 +31,19 @@ class DashboardScreen extends ConsumerWidget {
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
+        leading: IconButton(
+          icon: const Icon(Icons.menu_rounded),
+          tooltip: 'Open Menu',
+          onPressed: () {
+            // Open MainNavigationShell's Drawer from any platform (including Chrome)
+            final parentScaffold = context.findAncestorStateOfType<ScaffoldState>();
+            if (parentScaffold?.hasDrawer ?? false) {
+              parentScaffold!.openDrawer();
+            } else {
+              Scaffold.maybeOf(context)?.openDrawer();
+            }
+          },
+        ),
         title: Row(
           children: [
             Container(
@@ -37,7 +52,11 @@ class DashboardScreen extends ConsumerWidget {
                 color: AppColors.primary,
                 borderRadius: BorderRadius.circular(8),
               ),
-              child: const Icon(Icons.factory_outlined, color: AppColors.accent, size: 20),
+              child: const Icon(
+                Icons.factory_outlined,
+                color: AppColors.accent,
+                size: 20,
+              ),
             ),
             const SizedBox(width: 10),
             Text(
@@ -103,12 +122,25 @@ class DashboardScreen extends ConsumerWidget {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  _buildQuickActions(context),
+                  _buildQuickActions(
+                    context,
+                    ref,
+                    isManagerOrAdmin: user?.isManagerOrAdmin ?? false,
+                  ),
                   const SizedBox(height: 20),
 
-                  // 4. Monthly Financial & Payroll Snapshot
-                  _buildPayrollOverviewCard(context, kpis),
-                  const SizedBox(height: 20),
+                  // 4. Monthly Financial & Payroll Snapshot (Managers & Admins only)
+                  if ((user?.isManagerOrAdmin ?? false) &&
+                      kpis.hasFinancialMetrics) ...[
+                    _buildPayrollOverviewCard(context, kpis),
+                    const SizedBox(height: 20),
+                  ],
+
+                  // 4b. Live Account & Role Summary (Admins & Managers, from /api/users/summary/)
+                  if (user?.isManagerOrAdmin ?? false) ...[
+                    _buildAdminAccountSummaryCard(context, ref),
+                    const SizedBox(height: 20),
+                  ],
 
                   // 5. Plant & Department Overview Metrics
                   Text(
@@ -140,11 +172,16 @@ class DashboardScreen extends ConsumerWidget {
                           subtitle: '${kpis.totalShifts} active shifts',
                           icon: Icons.domain_rounded,
                           iconColor: AppColors.accentDark,
-                          onTap: () {
-                            Navigator.push(
+                          onTap: () async {
+                            await Navigator.push(
                               context,
-                              MaterialPageRoute(builder: (_) => const DepartmentsScreen()),
+                              MaterialPageRoute(
+                                builder: (_) => const DepartmentsScreen(),
+                              ),
                             );
+                            if (context.mounted) {
+                              ref.read(dashboardProvider.notifier).fetchKpis();
+                            }
                           },
                         ),
                       ),
@@ -160,7 +197,12 @@ class DashboardScreen extends ConsumerWidget {
     );
   }
 
-  Widget _buildWelcomeHeader(BuildContext context, WidgetRef ref, dynamic user, DashboardKpiModel kpis) {
+  Widget _buildWelcomeHeader(
+    BuildContext context,
+    WidgetRef ref,
+    dynamic user,
+    DashboardKpiModel kpis,
+  ) {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(20),
@@ -191,7 +233,9 @@ class DashboardScreen extends ConsumerWidget {
                     radius: 20,
                     backgroundColor: AppColors.accent.withAlpha(40),
                     child: Text(
-                      user?.fullName.isNotEmpty == true ? user!.fullName[0].toUpperCase() : 'U',
+                      user?.fullName.isNotEmpty == true
+                          ? user!.fullName[0].toUpperCase()
+                          : 'U',
                       style: const TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w700,
@@ -235,16 +279,25 @@ class DashboardScreen extends ConsumerWidget {
                     onTap: () => _confirmLogout(context, ref, user),
                     borderRadius: BorderRadius.circular(8),
                     child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
                       decoration: BoxDecoration(
                         color: AppColors.danger.withAlpha(40),
                         borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: AppColors.danger.withAlpha(100)),
+                        border: Border.all(
+                          color: AppColors.danger.withAlpha(100),
+                        ),
                       ),
                       child: const Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(Icons.logout_rounded, size: 14, color: Color(0xFFFF8A80)),
+                          Icon(
+                            Icons.logout_rounded,
+                            size: 14,
+                            color: Color(0xFFFF8A80),
+                          ),
                           SizedBox(width: 4),
                           Text(
                             'Logout',
@@ -270,10 +323,18 @@ class DashboardScreen extends ConsumerWidget {
             children: [
               Row(
                 children: [
-                  const Icon(Icons.today_rounded, size: 16, color: AppColors.accent),
+                  const Icon(
+                    Icons.today_rounded,
+                    size: 16,
+                    color: AppColors.accent,
+                  ),
                   const SizedBox(width: 6),
                   Text(
-                    Formatters.formatDate(kpis.todayDate.isNotEmpty ? kpis.todayDate : DateTime.now().toString()),
+                    Formatters.formatDate(
+                      kpis.todayDate.isNotEmpty
+                          ? kpis.todayDate
+                          : DateTime.now().toString(),
+                    ),
                     style: const TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w600,
@@ -283,10 +344,14 @@ class DashboardScreen extends ConsumerWidget {
                 ],
               ),
               Text(
-                'Shift Operations Live',
+                kpis.totalShifts > 0
+                    ? 'Active Shifts: ${kpis.totalShifts}'
+                    : 'No shifts configured',
                 style: TextStyle(
                   fontSize: 12,
-                  color: AppColors.successLight.withAlpha(200),
+                  color: kpis.totalShifts > 0
+                      ? AppColors.successLight.withAlpha(220)
+                      : Colors.white60,
                   fontWeight: FontWeight.w500,
                 ),
               ),
@@ -297,7 +362,10 @@ class DashboardScreen extends ConsumerWidget {
     );
   }
 
-  Widget _buildAttendanceLiveCard(BuildContext context, DashboardKpiModel kpis) {
+  Widget _buildAttendanceLiveCard(
+    BuildContext context,
+    DashboardKpiModel kpis,
+  ) {
     final ratePercent = (kpis.attendanceRate * 100).toInt();
 
     return Container(
@@ -333,23 +401,35 @@ class DashboardScreen extends ConsumerWidget {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    '${kpis.presentToday} of ${kpis.totalActiveStaff} workers on site',
-                    style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                    kpis.totalActiveStaff == 0
+                        ? 'No employees registered yet'
+                        : '${kpis.presentToday} of ${kpis.totalActiveStaff} workers on site',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppColors.textSecondary,
+                    ),
                   ),
                 ],
               ),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
                 decoration: BoxDecoration(
-                  color: AppColors.successLight,
+                  color: kpis.totalActiveStaff == 0
+                      ? AppColors.background
+                      : AppColors.successLight,
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: Text(
-                  '$ratePercent% Turnout',
-                  style: const TextStyle(
+                  kpis.totalActiveStaff == 0 ? 'No Records' : '$ratePercent% Turnout',
+                  style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w800,
-                    color: AppColors.successDark,
+                    color: kpis.totalActiveStaff == 0
+                        ? AppColors.textSecondary
+                        : AppColors.successDark,
                   ),
                 ),
               ),
@@ -364,7 +444,9 @@ class DashboardScreen extends ConsumerWidget {
               value: kpis.attendanceRate.clamp(0.0, 1.0),
               minHeight: 10,
               backgroundColor: AppColors.cardBorder,
-              valueColor: const AlwaysStoppedAnimation<Color>(AppColors.success),
+              valueColor: const AlwaysStoppedAnimation<Color>(
+                AppColors.success,
+              ),
             ),
           ),
           const SizedBox(height: 16),
@@ -373,13 +455,99 @@ class DashboardScreen extends ConsumerWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              _buildAttendanceMetric('Present', '${kpis.presentToday}', AppColors.success),
-              _buildAttendanceMetric('Half-Day', '${kpis.halfDayToday}', AppColors.warning),
-              _buildAttendanceMetric('Absent', '${kpis.absentToday}', AppColors.danger),
-              _buildAttendanceMetric('Leave', '${kpis.leaveToday}', AppColors.info),
-              _buildAttendanceMetric('OT Hours', '${kpis.todayOtHours.toStringAsFixed(1)}h', AppColors.purple),
+              _buildAttendanceMetric(
+                'Present',
+                '${kpis.presentToday}',
+                AppColors.success,
+              ),
+              _buildAttendanceMetric(
+                'Half-Day',
+                '${kpis.halfDayToday}',
+                AppColors.warning,
+              ),
+              _buildAttendanceMetric(
+                'Absent',
+                '${kpis.absentToday}',
+                AppColors.danger,
+              ),
+              _buildAttendanceMetric(
+                'Leave',
+                '${kpis.leaveToday}',
+                AppColors.info,
+              ),
+              _buildAttendanceMetric(
+                'OT Hours',
+                '${kpis.todayOtHours.toStringAsFixed(1)}h',
+                AppColors.purple,
+              ),
             ],
           ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAdminAccountSummaryCard(BuildContext context, WidgetRef ref) {
+    final userState = ref.watch(userProvider);
+    final stats = userState.summary;
+
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppColors.cardBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'Accounts & Roles',
+                style: GoogleFonts.outfit(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+              TextButton(
+                onPressed: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const UsersScreen()),
+                  );
+                },
+                child: const Text('Manage'),
+              ),
+            ],
+          ),
+          if (userState.isLoading)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 12),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (userState.errorMessage != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Text(
+                userState.errorMessage!,
+                style: const TextStyle(fontSize: 12, color: AppColors.dangerDark),
+              ),
+            )
+          else ...[
+            const SizedBox(height: 8),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                _buildAttendanceMetric('Users', '${stats.totalUsers}', AppColors.infoDark),
+                _buildAttendanceMetric('Managers', '${stats.totalManagers}', AppColors.accentDark),
+                _buildAttendanceMetric('Active', '${stats.activeAccounts}', AppColors.successDark),
+                _buildAttendanceMetric('Suspended', '${stats.suspendedAccounts}', AppColors.dangerDark),
+              ],
+            ),
+          ],
         ],
       ),
     );
@@ -409,7 +577,11 @@ class DashboardScreen extends ConsumerWidget {
     );
   }
 
-  Widget _buildQuickActions(BuildContext context) {
+  Widget _buildQuickActions(
+    BuildContext context,
+    WidgetRef ref, {
+    required bool isManagerOrAdmin,
+  }) {
     return Row(
       children: [
         Expanded(
@@ -426,41 +598,45 @@ class DashboardScreen extends ConsumerWidget {
             },
           ),
         ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: _buildActionCard(
-            context,
-            title: 'Add Staff',
-            icon: Icons.person_add_outlined,
-            color: AppColors.infoDark,
-            onTap: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => const StaffFormScreen()),
-              );
-            },
+        if (isManagerOrAdmin) ...[
+          const SizedBox(width: 10),
+          Expanded(
+            child: _buildActionCard(
+              context,
+              title: 'Add Staff',
+              icon: Icons.person_add_outlined,
+              color: AppColors.infoDark,
+              onTap: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const StaffFormScreen()),
+                );
+              },
+            ),
           ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: _buildActionCard(
-            context,
-            title: 'Advance ₹',
-            icon: Icons.request_quote_outlined,
-            color: AppColors.warningDark,
-            onTap: () {
-              showModalBottomSheet(
-                context: context,
-                isScrollControlled: true,
-                backgroundColor: Colors.white,
-                shape: const RoundedRectangleBorder(
-                  borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-                ),
-                builder: (_) => const AddAdvanceModal(),
-              );
-            },
+          const SizedBox(width: 10),
+          Expanded(
+            child: _buildActionCard(
+              context,
+              title: 'Advance ₹',
+              icon: Icons.request_quote_outlined,
+              color: AppColors.warningDark,
+              onTap: () {
+                showModalBottomSheet(
+                  context: context,
+                  isScrollControlled: true,
+                  backgroundColor: Colors.white,
+                  shape: const RoundedRectangleBorder(
+                    borderRadius: BorderRadius.vertical(
+                      top: Radius.circular(24),
+                    ),
+                  ),
+                  builder: (_) => const AddAdvanceModal(),
+                );
+              },
+            ),
           ),
-        ),
+        ],
         const SizedBox(width: 10),
         Expanded(
           child: _buildActionCard(
@@ -468,14 +644,34 @@ class DashboardScreen extends ConsumerWidget {
             title: 'Shifts',
             icon: Icons.schedule_rounded,
             color: AppColors.purple,
-            onTap: () {
-              Navigator.push(
+            onTap: () async {
+              await Navigator.push(
                 context,
                 MaterialPageRoute(builder: (_) => const ShiftsScreen()),
               );
+              if (context.mounted) {
+                ref.read(dashboardProvider.notifier).fetchKpis();
+              }
             },
           ),
         ),
+        if (isManagerOrAdmin) ...[
+          const SizedBox(width: 10),
+          Expanded(
+            child: _buildActionCard(
+              context,
+              title: 'Users',
+              icon: Icons.manage_accounts_outlined,
+              color: AppColors.accentDark,
+              onTap: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const UsersScreen()),
+                );
+              },
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -531,7 +727,10 @@ class DashboardScreen extends ConsumerWidget {
     );
   }
 
-  Widget _buildPayrollOverviewCard(BuildContext context, DashboardKpiModel kpis) {
+  Widget _buildPayrollOverviewCard(
+    BuildContext context,
+    DashboardKpiModel kpis,
+  ) {
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
@@ -586,7 +785,11 @@ class DashboardScreen extends ConsumerWidget {
                     children: [
                       const Text(
                         'Net Wage Budget',
-                        style: TextStyle(fontSize: 11, color: AppColors.textSecondary, fontWeight: FontWeight.w600),
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: AppColors.textSecondary,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                       const SizedBox(height: 4),
                       Text(
@@ -600,7 +803,10 @@ class DashboardScreen extends ConsumerWidget {
                       const SizedBox(height: 4),
                       Text(
                         '${kpis.finalizedPayrollCount} finalized • ${kpis.draftPayrollCount} draft',
-                        style: const TextStyle(fontSize: 10, color: AppColors.textTertiary),
+                        style: const TextStyle(
+                          fontSize: 10,
+                          color: AppColors.textTertiary,
+                        ),
                       ),
                     ],
                   ),
@@ -620,7 +826,11 @@ class DashboardScreen extends ConsumerWidget {
                     children: [
                       const Text(
                         'Advances Disbursed',
-                        style: TextStyle(fontSize: 11, color: AppColors.textSecondary, fontWeight: FontWeight.w600),
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: AppColors.textSecondary,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                       const SizedBox(height: 4),
                       Text(
@@ -634,7 +844,10 @@ class DashboardScreen extends ConsumerWidget {
                       const SizedBox(height: 4),
                       const Text(
                         'Auto-deducted from salary',
-                        style: TextStyle(fontSize: 10, color: AppColors.textTertiary),
+                        style: TextStyle(
+                          fontSize: 10,
+                          color: AppColors.textTertiary,
+                        ),
                       ),
                     ],
                   ),
@@ -661,10 +874,17 @@ class DashboardScreen extends ConsumerWidget {
                 color: AppColors.danger.withAlpha(20),
                 borderRadius: BorderRadius.circular(10),
               ),
-              child: const Icon(Icons.logout_rounded, color: AppColors.danger, size: 22),
+              child: const Icon(
+                Icons.logout_rounded,
+                color: AppColors.danger,
+                size: 22,
+              ),
             ),
             const SizedBox(width: 12),
-            Text('Sign Out', style: GoogleFonts.outfit(fontWeight: FontWeight.w700)),
+            Text(
+              'Sign Out',
+              style: GoogleFonts.outfit(fontWeight: FontWeight.w700),
+            ),
           ],
         ),
         content: Column(
@@ -685,7 +905,11 @@ class DashboardScreen extends ConsumerWidget {
               ),
               child: Row(
                 children: [
-                  const Icon(Icons.account_circle_outlined, size: 20, color: AppColors.primary),
+                  const Icon(
+                    Icons.account_circle_outlined,
+                    size: 20,
+                    color: AppColors.primary,
+                  ),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Column(
@@ -693,11 +917,18 @@ class DashboardScreen extends ConsumerWidget {
                       children: [
                         Text(
                           user?.fullName ?? user?.username ?? 'Current User',
-                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.textPrimary,
+                          ),
                         ),
                         Text(
                           'Role: ${user?.role.displayName ?? "Operator"}',
-                          style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: AppColors.textSecondary,
+                          ),
                         ),
                       ],
                     ),
@@ -710,7 +941,10 @@ class DashboardScreen extends ConsumerWidget {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel', style: TextStyle(color: AppColors.textSecondary)),
+            child: const Text(
+              'Cancel',
+              style: TextStyle(color: AppColors.textSecondary),
+            ),
           ),
           ElevatedButton(
             onPressed: () async {
@@ -720,7 +954,9 @@ class DashboardScreen extends ConsumerWidget {
             style: ElevatedButton.styleFrom(
               backgroundColor: AppColors.danger,
               foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
             ),
             child: const Text('Sign Out'),
           ),

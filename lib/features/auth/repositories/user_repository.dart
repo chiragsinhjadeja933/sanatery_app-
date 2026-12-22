@@ -1,14 +1,31 @@
 import '../../../core/constants/api_endpoints.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/api_response.dart';
+import '../models/auth_models.dart';
 import '../models/user_model.dart';
 
 class UserRepository {
   final ApiClient _apiClient = ApiClient();
 
-  Future<ApiResponse<List<UserModel>>> getUsers() async {
+  Future<ApiResponse<List<UserModel>>> getUsers({
+    String? search,
+    String? role,
+    String? accountStatus,
+  }) async {
+    final query = <String, dynamic>{};
+    if (search != null && search.trim().isNotEmpty) {
+      query['search'] = search.trim();
+    }
+    if (role != null && role.trim().isNotEmpty && role != 'ALL') {
+      query['role'] = role.trim().toUpperCase();
+    }
+    if (accountStatus != null && accountStatus.trim().isNotEmpty && accountStatus != 'ALL') {
+      query['account_status'] = accountStatus.trim().toUpperCase();
+    }
+
     final response = await _apiClient.get<dynamic>(
       ApiEndpoints.users,
+      queryParameters: query.isEmpty ? null : query,
     );
 
     if (response.success && response.data != null) {
@@ -28,52 +45,107 @@ class UserRepository {
     return ApiResponse.error(response.message, errors: response.errors);
   }
 
-  Future<ApiResponse<UserModel>> createUser({
-    required String username,
-    required String password,
+  Future<ApiResponse<UserSummaryStats>> getSummary() async {
+    final response = await _apiClient.get<Map<String, dynamic>>(
+      ApiEndpoints.usersSummary,
+      fromJson: (json) => json as Map<String, dynamic>,
+    );
+    if (response.success && response.data != null) {
+      return ApiResponse.success(UserSummaryStats.fromJson(response.data!));
+    }
+    return ApiResponse.error(response.message, errors: response.errors);
+  }
+
+  Future<ApiResponse<List<AuditLogEntry>>> getUserAuditLogs(int userId) async {
+    final response = await _apiClient.get<dynamic>(ApiEndpoints.userAuditLogs(userId));
+    if (response.success && response.data is List) {
+      final list = (response.data as List)
+          .map((item) => AuditLogEntry.fromJson(item as Map<String, dynamic>))
+          .toList();
+      return ApiResponse.success(list);
+    }
+    return ApiResponse.error(response.message, errors: response.errors);
+  }
+
+  Future<ApiResponse<UserModel>> promoteToManager(int id) async {
+    final response = await _apiClient.post<Map<String, dynamic>>(
+      ApiEndpoints.promoteUser(id),
+      fromJson: (json) => json as Map<String, dynamic>,
+    );
+    if (response.success && response.data != null) {
+      return ApiResponse.success(UserModel.fromJson(response.data!), message: response.message);
+    }
+    return ApiResponse.error(response.message, errors: response.errors);
+  }
+
+  Future<ApiResponse<UserModel>> demoteToUser(int id) async {
+    final response = await _apiClient.post<Map<String, dynamic>>(
+      ApiEndpoints.demoteUser(id),
+      fromJson: (json) => json as Map<String, dynamic>,
+    );
+    if (response.success && response.data != null) {
+      return ApiResponse.success(UserModel.fromJson(response.data!), message: response.message);
+    }
+    return ApiResponse.error(response.message, errors: response.errors);
+  }
+
+  Future<ApiResponse<UserModel>> setUserStatus({
+    required int id,
+    required String action, // 'activate', 'suspend', 'deactivate'
+  }) async {
+    final path = switch (action) {
+      'activate' => ApiEndpoints.activateUser(id),
+      'suspend' => ApiEndpoints.suspendUser(id),
+      _ => ApiEndpoints.deactivateUser(id),
+    };
+    final response = await _apiClient.post<Map<String, dynamic>>(
+      path,
+      fromJson: (json) => json as Map<String, dynamic>,
+    );
+    if (response.success && response.data != null) {
+      return ApiResponse.success(UserModel.fromJson(response.data!), message: response.message);
+    }
+    return ApiResponse.error(response.message, errors: response.errors);
+  }
+
+  Future<ApiResponse<void>> initiatePasswordReset(int id) async {
+    final response = await _apiClient.post<dynamic>(ApiEndpoints.resetUserPassword(id));
+    if (response.success) {
+      return ApiResponse.success(null, message: response.message);
+    }
+    return ApiResponse.error(response.message, errors: response.errors);
+  }
+
+  Future<ApiResponse<UserModel>> updateUserRole({
+    required int id,
     required String role,
-    required String firstName,
-    required String lastName,
-    required String phone,
-    String? email,
   }) async {
     final response = await _apiClient.post<Map<String, dynamic>>(
-      ApiEndpoints.users,
-      data: {
-        'username': username,
-        'password': password,
-        'role': role,
-        'first_name': firstName,
-        'last_name': lastName,
-        'phone': phone,
-        'email': email ?? '',
-        'is_active': true,
-      },
+      ApiEndpoints.updateUserRole(id),
+      data: {'role': role},
+      fromJson: (json) => json as Map<String, dynamic>,
     );
-
     if (response.success && response.data != null) {
-      return ApiResponse.success(UserModel.fromJson(response.data!));
+      return ApiResponse.success(UserModel.fromJson(response.data!), message: response.message);
     }
     return ApiResponse.error(response.message, errors: response.errors);
   }
 
-  Future<ApiResponse<UserModel>> updateUser({
-    required int id,
-    required Map<String, dynamic> data,
+  Future<ApiResponse<UserModel>> linkStaffProfile({
+    required int userId,
+    required int? staffId,
   }) async {
     final response = await _apiClient.patch<Map<String, dynamic>>(
-      '${ApiEndpoints.users}$id/',
-      data: data,
+      ApiEndpoints.userDetail(userId),
+      data: {'staff_id': staffId},
+      fromJson: (json) => json as Map<String, dynamic>,
     );
-
     if (response.success && response.data != null) {
-      return ApiResponse.success(UserModel.fromJson(response.data!));
+      return ApiResponse.success(
+        UserModel.fromJson(response.data!),
+        message: staffId == null ? 'Employee profile unlinked.' : 'Employee profile linked successfully.',
+      );
     }
     return ApiResponse.error(response.message, errors: response.errors);
-  }
-
-  Future<ApiResponse<void>> deleteUser(int id) async {
-    final response = await _apiClient.delete('${ApiEndpoints.users}$id/');
-    return response;
   }
 }

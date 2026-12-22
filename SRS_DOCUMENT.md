@@ -62,8 +62,8 @@ The system is built specifically for industrial ceramic and sanitary manufacturi
 - Multi-shift scheduling and department categorization.
 - Daily attendance roster management with half-day and overtime tracking.
 - Mid-month salary advances tracking and automatic deductions.
-- Multi-tier monthly salary calculations taking into account dynamic attendance weights, overtime rates, and advance deductions.
-- Real-time analytical KPI dashboards for factory administrative staff and supervisors.
+- Multi-tier monthly salary calculations taking into account dynamic attendance weights, editable daily overtime payments, and advance deductions.
+- Real-time analytical KPI dashboards for factory administrative staff and personal self-service portals for employees.
 
 ### 1.3 Definitions, Acronyms, and Abbreviations
 - **SRS**: Software Requirements Specification
@@ -94,7 +94,7 @@ The platform is a decoupled, client-server enterprise solution:
 ```
 +-------------------------------------------------------------+
 |             Client Layer: Flutter Enterprise App            |
-|       (Shop Floor Supervisor / HR Manager / Factory Admin)   |
+|       (User Self-Service / HR Manager / Factory Admin)         |
 +-------------------------------------------------------------+
                               |
                      HTTPS / JSON REST
@@ -119,8 +119,8 @@ The platform is a decoupled, client-server enterprise solution:
    - Access: Full privileges across all modules, configuration settings, user creation, payroll finalization, and audit reports.
 2. **HR / Operations Manager**:
    - Access: Staff onboarding, department/shift configuration, advance approvals, draft payroll generation, and KPI inspections.
-3. **Shop-Floor Supervisor**:
-   - Access: View assigned departments/shifts, execute daily attendance rosters, submit overtime hours, and view daily presence statistics.
+3. **User (`USER` Role Self-Service)**:
+   - Access: View only own profile, employment details, salary/payslips, advances, own attendance/overtime, and personal dashboard via `/api/*/me/` and self-scoped endpoints. Cannot edit any records or access coworker data.
 
 ### 2.3 Operating Environment
 - **Backend Runtime**: Python 3.10+ / Django 5.x.
@@ -135,7 +135,7 @@ The platform is a decoupled, client-server enterprise solution:
 ### 3.1 High-Level Architecture Flowchart
 ```mermaid
 flowchart TD
-    User([Factory User / Supervisor]) -->|Logs In With Credentials| FlutterApp[Flutter Client App]
+    User([Factory User / Employee]) -->|Logs In With Credentials| FlutterApp[Flutter Client App]
     FlutterApp -->|POST /api/login/| AuthAPI[Django SimpleJWT Auth]
     AuthAPI -->|Returns Access + Refresh Token| FlutterApp
     
@@ -164,16 +164,16 @@ flowchart TD
 ```mermaid
 sequenceDiagram
     autonumber
-    actor Supervisor as Supervisor / HR
+    actor Operator as Manager / Admin
     participant App as Flutter App
     participant JWT as Django SimpleJWT
     participant API as Django REST API
     participant DB as PostgreSQL
 
-    Supervisor->>App: Input username & password
+    Operator->>App: Input username & password
     App->>JWT: POST /api/login/ {username, password}
     JWT->>DB: Verify credentials & role
-    DB-->>JWT: User verified (Role: SUPERVISOR/MANAGER/ADMIN)
+    DB-->>JWT: User verified (Role: USER/MANAGER/ADMIN)
     JWT-->>App: {access_token, refresh_token, user_details}
     App->>App: Store access_token in Secure Storage
     
@@ -188,7 +188,7 @@ sequenceDiagram
 ### 3.3 Daily Attendance & Overtime Processing Flow
 ```mermaid
 flowchart TD
-    Start([Supervisor Opens Attendance]) --> SelectDate[Select Date & Filter Department]
+    Start([Manager Opens Attendance]) --> SelectDate[Select Date & Filter Department]
     SelectDate --> FetchRoster[Fetch /api/attendance/daily_roster/]
     FetchRoster --> ShowList[Render Active Staff with Status & OT Controls]
     
@@ -230,7 +230,7 @@ flowchart TD
     subgraph Django Payroll Engine Calculation
         TriggerGen --> LoopStaff[Iterate Active Staff]
         LoopStaff --> CalcDays["Calculate Paid Days: SUM(Present=1.0, HalfDay=0.5)"]
-        CalcDays --> CalcOT["Calculate OT Amount: SUM(OT_hours * Staff.overtime_rate)"]
+        CalcDays --> CalcOT["Calculate OT Amount: SUM(Attendance.overtime_payment_amount)"]
         CalcOT --> CalcAdvances["Fetch Approved Advances for Selected Month"]
         CalcAdvances --> Formula["Base Payable = (BaseSalary / 30.0) * PaidDays<br>Gross = Base Payable + OT Amount<br>Net = Gross - AdvanceDeduction - OtherDeductions"]
         Formula --> SaveDraft[Create/Update Payroll Record as DRAFT]
@@ -294,61 +294,66 @@ backend/
 | `POST` | `/api/token/refresh/` | Obtain fresh access token via refresh token | Public |
 | `GET` | `/api/me/` | Retrieve current authenticated user profile & role | Authenticated |
 | `GET` | `/api/users/` | List all system users | Admin, Manager |
-| `POST` | `/api/users/` | Create a new user (Supervisor / Manager) | Admin |
+| `POST` | `/api/users/` | Create a new user (User / Manager / Admin) | Admin |
 | `PUT` | `/api/users/{id}/` | Update user details and role | Admin |
 | `DELETE`| `/api/users/{id}/` | Deactivate/remove system user | Admin |
 
 #### B. Departments & Shifts (`/api/`)
 | Method | Endpoint | Description | Role Allowed |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api/departments/` | List all departments | Supervisor, Manager, Admin |
-| `POST` | `/api/departments/` | Create a new factory department | Manager, Admin |
-| `PUT` | `/api/departments/{id}/` | Update department details | Manager, Admin |
-| `GET` | `/api/shifts/` | List all active shift schedules | Supervisor, Manager, Admin |
-| `POST` | `/api/shifts/` | Register a new shift schedule | Manager, Admin |
-| `PUT` | `/api/shifts/{id}/` | Edit shift schedule | Manager, Admin |
+| `GET` | `/api/departments/` | List all departments | User, Manager, Admin |
+| `POST` | `/api/departments/` | Create a new factory department | Admin |
+| `PUT` | `/api/departments/{id}/` | Update department details | Admin |
+| `GET` | `/api/shifts/` | List all active shift schedules | User, Manager, Admin |
+| `POST` | `/api/shifts/` | Register a new shift schedule | Admin |
+| `PUT` | `/api/shifts/{id}/` | Edit shift schedule | Admin |
 
 #### C. Staff Management (`/api/`)
 | Method | Endpoint | Description | Role Allowed |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api/staff/` | Search & filter staff list (query by status, dept, shift) | Authenticated |
+| `GET` | `/api/staff/` | List staff (`USER` role strictly scoped to own record) | User (self), Manager, Admin |
+| `GET` | `/api/staff/me/` | Get authenticated user's own linked Staff profile | User (self), Manager, Admin |
 | `POST` | `/api/staff/` | Onboard new factory worker | Manager, Admin |
-| `GET` | `/api/staff/{id}/` | Get detailed worker profile & financial metadata | Authenticated |
-| `PUT` | `/api/staff/{id}/` | Update employee profile, wage rates, or shift | Manager, Admin |
-| `POST` | `/api/staff/{id}/activate/` | Mark inactive employee as ACTIVE | Manager, Admin |
-| `POST` | `/api/staff/{id}/deactivate/` | Mark employee as INACTIVE (exclude from future rosters) | Manager, Admin |
+| `GET` | `/api/staff/{id}/` | Get worker profile & compensation (`USER`: own ID only) | User (self), Manager, Admin |
+| `PUT` | `/api/staff/{id}/` | Update employee profile, monthly salary, or shift | Manager, Admin |
+| `POST` | `/api/staff/{id}/activate/` | Mark inactive employee as ACTIVE | Admin |
+| `POST` | `/api/staff/{id}/deactivate/` | Mark employee as INACTIVE | Admin |
 
 #### D. Attendance & Roster Operations (`/api/`)
 | Method | Endpoint | Description | Role Allowed |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api/attendance/daily_roster/?date=YYYY-MM-DD` | Returns roster of all active staff with marked status | Supervisor, Manager, Admin |
-| `POST` | `/api/attendance/bulk_mark/` | Atomic bulk save/update of attendance & overtime | Supervisor, Manager, Admin |
-| `GET` | `/api/attendance/summary/?date=YYYY-MM-DD` | Returns present, half-day, absent counts & total OT | Supervisor, Manager, Admin |
-| `GET` | `/api/attendance/?staff={id}&month={m}&year={y}` | Filter attendance history by worker and month | Authenticated |
+| `GET` | `/api/attendance/daily_roster/?date=YYYY-MM-DD` | Returns roster of all active staff with marked status | Manager, Admin |
+| `POST` | `/api/attendance/bulk_mark/` | Atomic bulk save/update of attendance & overtime | Manager, Admin |
+| `GET` | `/api/attendance/summary/?date=YYYY-MM-DD` | Returns present, half-day, absent counts & total OT | Manager, Admin |
+| `GET` | `/api/attendance/me/?month={m}&year={y}` | Own attendance history with overtime hours & payment | User (self), Manager, Admin |
+| `GET` | `/api/attendance/?staff={id}&month={m}&year={y}` | Attendance history (`USER` strictly scoped to own records) | User (self), Manager, Admin |
 
 #### E. Advance Salary Module (`/api/`)
 | Method | Endpoint | Description | Role Allowed |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api/advances/?staff={id}&month={m}&year={y}` | List advances filtered by status or worker | Manager, Admin |
+| `GET` | `/api/advances/me/?month={m}&year={y}` | Own salary advance history | User (self), Manager, Admin |
+| `GET` | `/api/advances/?staff={id}&month={m}&year={y}` | List advances (`USER` strictly scoped to own advances) | User (self), Manager, Admin |
 | `POST` | `/api/advances/` | Disburse new advance (Staff, Amount, Date, Reason) | Manager, Admin |
-| `GET` | `/api/advances/{id}/` | Retrieve advance record details | Manager, Admin |
+| `GET` | `/api/advances/{id}/` | Retrieve advance record (`USER`: own advance only) | User (self), Manager, Admin |
 | `PUT` | `/api/advances/{id}/` | Edit advance amount/reason before payroll finalization | Manager, Admin |
-| `DELETE`| `/api/advances/{id}/` | Cancel/delete an advance | Admin |
+| `DELETE`| `/api/advances/{id}/` | Cancel/delete an advance | Manager, Admin |
 
 #### F. Payroll Engine (`/api/`)
 | Method | Endpoint | Description | Role Allowed |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api/payroll/?month={m}&year={y}` | List payroll records for month & year | Manager, Admin |
+| `GET` | `/api/payroll/me/?month={m}&year={y}` | Own payslip/payroll history | User (self), Manager, Admin |
+| `GET` | `/api/payroll/?month={m}&year={y}` | List payroll records (`USER` strictly scoped to own records) | User (self), Manager, Admin |
 | `GET` | `/api/payroll/summary/?month={m}&year={y}` | Aggregated payroll summary (total net, gross, advances) | Manager, Admin |
-| `POST` | `/api/payroll/generate/` | Trigger batch calculation for all active workers | Manager, Admin |
-| `GET` | `/api/payroll/{id}/` | View individual payslip itemization | Manager, Admin |
+| `POST` | `/api/payroll/generate/` | Trigger batch calculation for all active workers | Admin |
+| `GET` | `/api/payroll/{id}/` | View individual payslip (`USER`: own payslip only) | User (self), Manager, Admin |
 | `POST` | `/api/payroll/{id}/finalize/` | Lock single payroll item to FINALIZED | Admin |
 | `POST` | `/api/payroll/finalize_all/` | Batch lock all payroll items and mark advances deducted | Admin |
 
-#### G. Executive Dashboard (`/api/`)
+#### G. Dashboard (`/api/`)
 | Method | Endpoint | Description | Role Allowed |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api/dashboard/kpi/` | Returns real-time metrics: active staff, daily attendance, monthly expense | Manager, Admin |
+| `GET` | `/api/dashboard/kpi/` | Plant-wide KPIs: active staff, daily attendance, monthly payroll expense | Manager, Admin |
+| `GET` | `/api/dashboard/me/` | Personal self-service dashboard (own attendance, OT, payslip, advances) | User (self), Manager, Admin |
 
 ---
 
@@ -361,7 +366,7 @@ erDiagram
         bigint id PK
         varchar username UK
         varchar password
-        varchar role "ADMIN | MANAGER | SUPERVISOR"
+        varchar role "ADMIN | MANAGER | USER"
         varchar phone
         boolean is_active
         datetime date_joined
@@ -397,7 +402,6 @@ erDiagram
         bigint shift_id FK
         varchar salary_type "MONTHLY"
         decimal monthly_salary
-        decimal overtime_rate
         varchar status "ACTIVE | INACTIVE"
         datetime created_at
         datetime updated_at
@@ -409,6 +413,7 @@ erDiagram
         date date
         varchar status "PRESENT | HALF_DAY | ABSENT | LEAVE"
         decimal overtime_hours
+        decimal overtime_payment_amount
         varchar remarks
         datetime created_at
         datetime updated_at
@@ -435,7 +440,6 @@ erDiagram
         decimal paid_days
         decimal attendance_deduction
         decimal overtime_hours
-        decimal overtime_rate
         decimal overtime_amount
         decimal gross_salary
         decimal advance_deduction
@@ -464,8 +468,8 @@ CREATE TABLE users (
     first_name VARCHAR(150) NOT NULL DEFAULT '',
     last_name VARCHAR(150) NOT NULL DEFAULT '',
     email VARCHAR(254) NOT NULL DEFAULT '',
-    role VARCHAR(20) NOT NULL DEFAULT 'SUPERVISOR' 
-        CHECK (role IN ('ADMIN', 'MANAGER', 'SUPERVISOR')),
+    role VARCHAR(20) NOT NULL DEFAULT 'USER' 
+        CHECK (role IN ('ADMIN', 'MANAGER', 'USER')),
     phone VARCHAR(20) NOT NULL DEFAULT '',
     is_staff BOOLEAN NOT NULL DEFAULT FALSE,
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
@@ -513,8 +517,6 @@ CREATE TABLE staff (
         CHECK (salary_type IN ('MONTHLY')),
     monthly_salary NUMERIC(12, 2) NOT NULL DEFAULT 0.00 
         CHECK (monthly_salary >= 0),
-    overtime_rate NUMERIC(10, 2) NOT NULL DEFAULT 0.00 
-        CHECK (overtime_rate >= 0),
     status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE' 
         CHECK (status IN ('ACTIVE', 'INACTIVE')),
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -582,7 +584,6 @@ CREATE TABLE payroll (
         CHECK (paid_days >= 0 AND paid_days <= 31),
     attendance_deduction NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
     overtime_hours NUMERIC(6, 2) NOT NULL DEFAULT 0.00,
-    overtime_rate NUMERIC(10, 2) NOT NULL DEFAULT 0.00,
     overtime_amount NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
     gross_salary NUMERIC(12, 2) NOT NULL,
     advance_deduction NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
@@ -615,7 +616,7 @@ CREATE INDEX idx_payroll_status ON payroll(status);
    - Deleting staff members who have historical attendance, advances, or payroll is blocked to preserve fiscal auditing.
 3. **Range & Mathematical Sanity (`CHECK` Constraints)**:
    - `overtime_hours` constrained to `[0.00, 12.00]` hours per day.
-   - `monthly_salary`, `overtime_rate`, and `net_salary` strictly non-negative.
+   - `monthly_salary` and `net_salary` strictly non-negative.
    - `amount` in `AdvanceSalary` strictly greater than 0.
 
 ---
@@ -625,7 +626,7 @@ CREATE INDEX idx_payroll_status ON payroll(status);
 ### 6.1 User Authentication & Role-Based Access Control (RBAC)
 - **FR-AUTH-1**: The system must authenticate users using JSON Web Tokens (access lifetime: 60 minutes, refresh lifetime: 7 days).
 - **FR-AUTH-2**: Access to payroll finalization and user administration is restricted exclusively to users possessing the `ADMIN` role.
-- **FR-AUTH-3**: Supervisors can mark attendance and view staff lists, but cannot view salary amounts or generate payroll.
+- **FR-AUTH-3**: Employees have self-service read-only access to their own linked staff profile, attendance, advances, payslips, and personal dashboard, and cannot access coworker records or perform writes.
 
 ### 6.2 Department & Shift Management
 - **FR-DEPT-1**: Managers can create, update, and deactivate production departments.
@@ -633,13 +634,13 @@ CREATE INDEX idx_payroll_status ON payroll(status);
 - **FR-SHIFT-2**: Each employee is assigned to a primary shift for roster filtering.
 
 ### 6.3 Staff Master Directory & Life Cycle
-- **FR-STF-1**: Staff profiles capture: Employee Code, Full Name, Phone, Joining Date, Department, Designation, Shift, Monthly Salary, and Overtime Rate.
+- **FR-STF-1**: Staff profiles capture: Employee Code, Full Name, Phone, Joining Date, Department, Designation, Shift, Monthly Salary (with effective-dated salary history).
 - **FR-STF-2**: Staff status can be transitioned between `ACTIVE` and `INACTIVE`. Inactive workers are excluded from future daily rosters and automatic payroll runs.
 
 ### 6.4 Daily Roster & Bulk Attendance Operations
-- **FR-ATT-1**: Supervisors can fetch the daily roster for any chosen date. If not marked, records default to unmarked state.
+- **FR-ATT-1**: Managers and Admins can fetch the daily roster for any chosen date. If not marked, records default to unmarked state.
 - **FR-ATT-2**: Daily statuses comprise `PRESENT` (weight 1.0), `HALF_DAY` (weight 0.5), `ABSENT` (weight 0.0), and `LEAVE` (weight 0.0).
-- **FR-ATT-3**: For workers working beyond regular shift hours, supervisors can input overtime hours up to a maximum of 12.00 hours.
+- **FR-ATT-3**: Managers and Admins can input overtime hours up to a maximum of 12.00 hours and editable daily overtime payment amounts.
 - **FR-ATT-4**: Submission via `POST /api/attendance/bulk_mark/` must execute inside a Django database transaction (`transaction.atomic()`).
 
 ### 6.5 Salary Advances & Loan Approvals
@@ -654,7 +655,7 @@ CREATE INDEX idx_payroll_status ON payroll(status);
   $$\text{Daily Wage} = \frac{\text{Base Salary}}{30.0}$$
   $$\text{Paid Days} = \sum \text{Present Days} + 0.5 \times \sum \text{Half Days}$$
   $$\text{Base Payable} = \text{Daily Wage} \times \text{Paid Days}$$
-  $$\text{Overtime Amount} = \sum \text{Overtime Hours} \times \text{Overtime Rate}$$
+  $$\text{Overtime Amount} = \sum \text{Attendance.overtime\_payment\_amount}$$
   $$\text{Gross Salary} = \text{Base Payable} + \text{Overtime Amount}$$
   $$\text{Net Salary} = \max(0.00, \; \text{Gross Salary} - \text{Advance Deduction} - \text{Other Deductions})$$
 - **FR-PAY-3**: Payroll records are initially generated in `DRAFT` status to allow HR adjustments.
@@ -680,7 +681,7 @@ CREATE INDEX idx_payroll_status ON payroll(status);
 - **NFR-SEC-1**: All network traffic between Flutter clients and the Django backend must use TLS 1.3 / HTTPS.
 - **NFR-SEC-2**: User passwords hashed using PBKDF2 with SHA-256 (Django default).
 - **NFR-SEC-3**: Cross-Origin Resource Sharing (CORS) configured with explicit allowed origins.
-- **NFR-SEC-4**: Financial fields (salaries, advances) are masked from supervisors and only exposed to authenticated Managers and Admins.
+- **NFR-SEC-4**: Self-service endpoints for `USER` role accounts strictly scope queries server-side using the authenticated user's linked `Staff` record; coworker financial/attendance/advance/payslip data is inaccessible to `USER` accounts.
 
 ### 7.3 Reliability & Fault Tolerance
 - **NFR-REL-1**: Bulk attendance operations use database transactions (`@transaction.atomic`); partial failures will roll back completely.

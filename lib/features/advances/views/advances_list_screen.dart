@@ -45,6 +45,7 @@ class AdvancesListScreen extends ConsumerWidget {
       ),
       floatingActionButton: isManagerOrAdmin
           ? FloatingActionButton.extended(
+              heroTag: 'fab_add_advance',
               backgroundColor: AppColors.primary,
               foregroundColor: Colors.white,
               icon: const Icon(Icons.add),

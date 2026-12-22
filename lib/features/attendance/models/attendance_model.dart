@@ -5,11 +5,12 @@ class AttendanceRosterItem {
   final int departmentId;
   final String departmentName;
   final String shiftName;
-  final double overtimeRate;
   bool isMarked;
+  bool isPayrollFinalized;
   int? attendanceId;
   String? status; // 'PRESENT', 'HALF_DAY', 'ABSENT', 'LEAVE'
   double overtimeHours;
+  double overtimePaymentAmount;
   String remarks;
   bool isDirty; // Locally modified
 
@@ -20,11 +21,12 @@ class AttendanceRosterItem {
     required this.departmentId,
     required this.departmentName,
     required this.shiftName,
-    required this.overtimeRate,
     required this.isMarked,
+    this.isPayrollFinalized = false,
     this.attendanceId,
     this.status,
     required this.overtimeHours,
+    this.overtimePaymentAmount = 0.0,
     required this.remarks,
     this.isDirty = false,
   });
@@ -37,23 +39,32 @@ class AttendanceRosterItem {
       departmentId: json['department_id'] as int? ?? 0,
       departmentName: json['department_name'] as String? ?? 'General',
       shiftName: json['shift_name'] as String? ?? 'None',
-      overtimeRate: double.tryParse(json['overtime_rate']?.toString() ?? '0') ?? 0.0,
       isMarked: json['is_marked'] as bool? ?? false,
+      isPayrollFinalized: json['is_payroll_finalized'] as bool? ?? false,
       attendanceId: json['attendance_id'] as int?,
       status: json['status'] as String?,
-      overtimeHours: double.tryParse(json['overtime_hours']?.toString() ?? '0') ?? 0.0,
+      overtimeHours:
+          double.tryParse(json['overtime_hours']?.toString() ?? '0') ?? 0.0,
+      overtimePaymentAmount:
+          double.tryParse(json['overtime_payment_amount']?.toString() ?? '0') ??
+          0.0,
       remarks: json['remarks'] as String? ?? '',
       isDirty: false,
     );
   }
 
-  Map<String, dynamic> toSubmissionJson() {
-    return {
+  Map<String, dynamic> toSubmissionJson({bool includeOvertime = true}) {
+    final payload = <String, dynamic>{
       'staff_id': staffId,
       'status': status ?? 'PRESENT',
-      'overtime_hours': overtimeHours.toStringAsFixed(2),
       'remarks': remarks,
     };
+    if (includeOvertime) {
+      payload['overtime_hours'] = overtimeHours.toStringAsFixed(2);
+      payload['overtime_payment_amount'] = overtimePaymentAmount
+          .toStringAsFixed(2);
+    }
+    return payload;
   }
 
   Map<String, dynamic> toJson() {
@@ -64,11 +75,12 @@ class AttendanceRosterItem {
       'department_id': departmentId,
       'department_name': departmentName,
       'shift_name': shiftName,
-      'overtime_rate': overtimeRate,
       'is_marked': isMarked,
+      'is_payroll_finalized': isPayrollFinalized,
       'attendance_id': attendanceId,
       'status': status,
       'overtime_hours': overtimeHours,
+      'overtime_payment_amount': overtimePaymentAmount,
       'remarks': remarks,
     };
   }
@@ -76,9 +88,11 @@ class AttendanceRosterItem {
   AttendanceRosterItem copyWith({
     String? status,
     double? overtimeHours,
+    double? overtimePaymentAmount,
     String? remarks,
     bool? isDirty,
     bool? isMarked,
+    bool? isPayrollFinalized,
   }) {
     return AttendanceRosterItem(
       staffId: staffId,
@@ -87,11 +101,13 @@ class AttendanceRosterItem {
       departmentId: departmentId,
       departmentName: departmentName,
       shiftName: shiftName,
-      overtimeRate: overtimeRate,
       isMarked: isMarked ?? this.isMarked,
+      isPayrollFinalized: isPayrollFinalized ?? this.isPayrollFinalized,
       attendanceId: attendanceId,
       status: status ?? this.status,
       overtimeHours: overtimeHours ?? this.overtimeHours,
+      overtimePaymentAmount:
+          overtimePaymentAmount ?? this.overtimePaymentAmount,
       remarks: remarks ?? this.remarks,
       isDirty: isDirty ?? this.isDirty,
     );
@@ -128,7 +144,9 @@ class AttendanceSummaryModel {
       absentCount: json['absent_count'] as int? ?? 0,
       leaveCount: json['leave_count'] as int? ?? 0,
       unmarkedCount: json['unmarked_count'] as int? ?? 0,
-      totalOvertimeHours: double.tryParse(json['total_overtime_hours']?.toString() ?? '0') ?? 0.0,
+      totalOvertimeHours:
+          double.tryParse(json['total_overtime_hours']?.toString() ?? '0') ??
+          0.0,
     );
   }
 }
@@ -142,10 +160,12 @@ class AttendanceRecordModel {
   final String date;
   final String status;
   final double overtimeHours;
-  final double overtimeRate;
-  final double overtimeAmount;
+  final double overtimePaymentAmount;
   final double paidDayWeight;
+  final bool isPayrollFinalized;
   final String remarks;
+
+  double get overtimeAmount => overtimePaymentAmount;
 
   AttendanceRecordModel({
     required this.id,
@@ -156,9 +176,9 @@ class AttendanceRecordModel {
     required this.date,
     required this.status,
     required this.overtimeHours,
-    required this.overtimeRate,
-    required this.overtimeAmount,
+    this.overtimePaymentAmount = 0.0,
     required this.paidDayWeight,
+    this.isPayrollFinalized = false,
     required this.remarks,
   });
 
@@ -171,6 +191,8 @@ class AttendanceRecordModel {
   }
 
   factory AttendanceRecordModel.fromJson(Map<String, dynamic> json) {
+    final rawPayment =
+        json['overtime_payment_amount'] ?? json['overtime_amount'];
     return AttendanceRecordModel(
       id: json['id'] as int? ?? 0,
       staffId: json['staff'] as int? ?? 0,
@@ -179,10 +201,13 @@ class AttendanceRecordModel {
       departmentName: json['department_name'] as String? ?? '',
       date: json['date'] as String? ?? '',
       status: json['status'] as String? ?? 'PRESENT',
-      overtimeHours: double.tryParse(json['overtime_hours']?.toString() ?? '0') ?? 0.0,
-      overtimeRate: double.tryParse(json['overtime_rate']?.toString() ?? '0') ?? 0.0,
-      overtimeAmount: double.tryParse(json['overtime_amount']?.toString() ?? '0') ?? 0.0,
-      paidDayWeight: double.tryParse(json['paid_day_weight']?.toString() ?? '1.0') ?? 1.0,
+      overtimeHours:
+          double.tryParse(json['overtime_hours']?.toString() ?? '0') ?? 0.0,
+      overtimePaymentAmount:
+          double.tryParse(rawPayment?.toString() ?? '0') ?? 0.0,
+      paidDayWeight:
+          double.tryParse(json['paid_day_weight']?.toString() ?? '1.0') ?? 1.0,
+      isPayrollFinalized: json['is_payroll_finalized'] as bool? ?? false,
       remarks: json['remarks'] as String? ?? '',
     );
   }

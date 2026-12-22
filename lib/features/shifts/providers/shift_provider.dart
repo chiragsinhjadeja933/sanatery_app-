@@ -6,11 +6,13 @@ class ShiftState {
   final List<ShiftModel> shifts;
   final bool isLoading;
   final String? errorMessage;
+  final String? lastActionError;
 
   ShiftState({
     required this.shifts,
     required this.isLoading,
     this.errorMessage,
+    this.lastActionError,
   });
 
   factory ShiftState.initial() {
@@ -18,6 +20,7 @@ class ShiftState {
       shifts: [],
       isLoading: false,
       errorMessage: null,
+      lastActionError: null,
     );
   }
 
@@ -26,11 +29,15 @@ class ShiftState {
     bool? isLoading,
     String? errorMessage,
     bool clearError = false,
+    String? lastActionError,
+    bool clearActionError = false,
   }) {
     return ShiftState(
       shifts: shifts ?? this.shifts,
       isLoading: isLoading ?? this.isLoading,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+      lastActionError:
+          clearActionError ? null : (lastActionError ?? this.lastActionError),
     );
   }
 }
@@ -54,7 +61,7 @@ class ShiftNotifier extends StateNotifier<ShiftState> {
     } else {
       state = state.copyWith(
         isLoading: false,
-        errorMessage: response.message,
+        errorMessage: response.detailedMessage,
       );
     }
   }
@@ -64,6 +71,7 @@ class ShiftNotifier extends StateNotifier<ShiftState> {
     required String startTime,
     required String endTime,
   }) async {
+    state = state.copyWith(clearActionError: true);
     final response = await _repository.createShift(
       name: name,
       startTime: startTime,
@@ -73,6 +81,7 @@ class ShiftNotifier extends StateNotifier<ShiftState> {
       await fetchShifts();
       return true;
     }
+    state = state.copyWith(lastActionError: response.detailedMessage);
     return false;
   }
 
@@ -83,6 +92,7 @@ class ShiftNotifier extends StateNotifier<ShiftState> {
     required String endTime,
     required bool isActive,
   }) async {
+    state = state.copyWith(clearActionError: true);
     final response = await _repository.updateShift(
       id: id,
       name: name,
@@ -94,15 +104,18 @@ class ShiftNotifier extends StateNotifier<ShiftState> {
       await fetchShifts();
       return true;
     }
+    state = state.copyWith(lastActionError: response.detailedMessage);
     return false;
   }
 
   Future<bool> deleteShift(int id) async {
+    state = state.copyWith(clearActionError: true);
     final response = await _repository.deleteShift(id);
     if (response.success) {
       await fetchShifts();
       return true;
     }
+    state = state.copyWith(lastActionError: response.detailedMessage);
     return false;
   }
 }

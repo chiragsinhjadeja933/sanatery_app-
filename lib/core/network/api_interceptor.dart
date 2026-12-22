@@ -1,20 +1,37 @@
+import 'dart:async';
 import 'package:dio/dio.dart';
+import '../services/firebase_auth_service.dart';
 import '../storage/token_storage.dart';
 
+/// Dio interceptor that injects Firebase ID tokens and performs single-flight
+/// token refresh on 401 responses to eliminate concurrent refresh race conditions.
 class ApiInterceptor extends Interceptor {
+  final FirebaseAuthService _firebaseAuthService;
+  Completer<String?>? _refreshCompleter;
+
+  ApiInterceptor({FirebaseAuthService? firebaseAuthService})
+      : _firebaseAuthService = firebaseAuthService ?? FirebaseAuthService();
+
   @override
   Future<void> onRequest(
     RequestOptions options,
     RequestInterceptorHandler handler,
   ) async {
-    // Inject Bearer Authorization header if token exists
-    final token = await TokenStorage.getAccessToken();
-    if (token != null && token.isNotEmpty) {
-      options.headers['Authorization'] = 'Bearer $token';
+    if (!options.headers.containsKey('Authorization')) {
+      String? token = await _firebaseAuthService.getIdToken(forceRefresh: false);
+      if (token != null && token.isNotEmpty) {
+        await TokenStorage.saveIdToken(token);
+      } else {
+        token = await TokenStorage.getIdToken();
+      }
+
+      if (token != null && token.isNotEmpty) {
+        options.headers['Authorization'] = 'Bearer $token';
+      }
     }
+
     options.headers['Accept'] = 'application/json';
     options.headers['Content-Type'] = 'application/json';
-
     return handler.next(options);
   }
 
@@ -25,57 +42,61 @@ class ApiInterceptor extends Interceptor {
 
   @override
   Future<void> onError(DioException err, ErrorInterceptorHandler handler) async {
-    // 401 Unauthorized handling: Token expiration & silent refresh
-    if (err.response?.statusCode == 401) {
-      final requestPath = err.requestOptions.path;
-      // Do not attempt refresh if already on login or refresh endpoint
-      if (!requestPath.contains('login') && !requestPath.contains('token/refresh')) {
-        final refreshToken = await TokenStorage.getRefreshToken();
-        if (refreshToken != null && refreshToken.isNotEmpty) {
-          try {
-            final baseUrl = await TokenStorage.getBaseUrl();
-            final refreshDio = Dio(
-              BaseOptions(
-                baseUrl: baseUrl.endsWith('/') ? baseUrl : '$baseUrl/',
-                connectTimeout: const Duration(seconds: 10),
-                receiveTimeout: const Duration(seconds: 10),
-                headers: {'Content-Type': 'application/json'},
-              ),
-            );
+    final alreadyRetried = err.requestOptions.extra['_retried'] == true;
+    final skipRefresh = err.requestOptions.extra['_skipAuthRefresh'] == true;
 
-            final refreshRes = await refreshDio.post(
-              'token/refresh/',
-              data: {'refresh': refreshToken},
-            );
+    if (err.response?.statusCode == 401 && !alreadyRetried && !skipRefresh) {
+      final newToken = await _synchronizedRefreshToken();
+      if (newToken != null && newToken.isNotEmpty) {
+        final options = err.requestOptions;
+        options.headers['Authorization'] = 'Bearer $newToken';
+        options.extra['_retried'] = true;
 
-            if (refreshRes.statusCode == 200 && refreshRes.data != null) {
-              final newAccess = refreshRes.data['access'] as String?;
-              final newRefresh = refreshRes.data['refresh'] as String? ?? refreshToken;
-
-              if (newAccess != null && newAccess.isNotEmpty) {
-                await TokenStorage.saveTokens(
-                  accessToken: newAccess,
-                  refreshToken: newRefresh,
-                );
-
-                // Update original request with new access token and retry
-                final options = err.requestOptions;
-                options.headers['Authorization'] = 'Bearer $newAccess';
-
-                final retryDio = Dio();
-                final retryResponse = await retryDio.fetch(options);
-                return handler.resolve(retryResponse);
-              }
-            }
-          } catch (_) {
-            // Refresh token has expired or is invalid
+        try {
+          final retryDio = Dio(
+            BaseOptions(
+              baseUrl: options.baseUrl,
+              connectTimeout: options.connectTimeout,
+              receiveTimeout: options.receiveTimeout,
+            ),
+          );
+          final retryResponse = await retryDio.fetch(options);
+          return handler.resolve(retryResponse);
+        } on DioException catch (retryErr) {
+          if (retryErr.response?.statusCode == 401) {
             await TokenStorage.clearAll();
           }
-        } else {
-          await TokenStorage.clearAll();
+          return handler.next(retryErr);
+        } catch (_) {
+          return handler.next(err);
         }
+      } else {
+        await TokenStorage.clearAll();
       }
     }
+
     return handler.next(err);
+  }
+
+  Future<String?> _synchronizedRefreshToken() async {
+    if (_refreshCompleter != null) {
+      return _refreshCompleter!.future;
+    }
+
+    final completer = Completer<String?>();
+    _refreshCompleter = completer;
+    try {
+      final freshToken = await _firebaseAuthService.getIdToken(forceRefresh: true);
+      if (freshToken != null && freshToken.isNotEmpty) {
+        await TokenStorage.saveIdToken(freshToken);
+      }
+      completer.complete(freshToken);
+      return freshToken;
+    } catch (_) {
+      completer.complete(null);
+      return null;
+    } finally {
+      _refreshCompleter = null;
+    }
   }
 }

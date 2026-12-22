@@ -62,5 +62,7 @@ services:
         sync: false
       - key: DEFAULT_FROM_EMAIL
         sync: false
+      - key: BREVO_API_KEY
+        sync: false
       - key: WEB_CONCURRENCY
         value: "2"

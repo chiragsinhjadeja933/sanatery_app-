@@ -501,6 +501,7 @@ class FirebaseAuthenticationSystemTests(TestCase):
     @override_settings(
         EMAIL_BACKEND='django.core.mail.backends.smtp.EmailBackend',
         EMAIL_HOST='',
+        BREVO_API_KEY='',
         DEFAULT_FROM_EMAIL='',
     )
     @patch('apps.accounts.authentication.verify_firebase_id_token')
@@ -514,6 +515,32 @@ class FirebaseAuthenticationSystemTests(TestCase):
         )
         self.assertEqual(res.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
         self.assertEqual(res.data.get('code'), 'email_service_not_configured')
+
+    @override_settings(
+        EMAIL_BACKEND='django.core.mail.backends.smtp.EmailBackend',
+        EMAIL_HOST='',
+        BREVO_API_KEY='xkeysib-test-brevo-key',
+        DEFAULT_FROM_EMAIL='sender@sanatery.test',
+    )
+    @patch('apps.accounts.otp_service.urllib_request.urlopen')
+    @patch('apps.accounts.authentication.verify_firebase_id_token')
+    def test_brevo_https_email_otp_delivery(self, mock_verify, mock_urlopen):
+        mock_resp = mock_urlopen.return_value.__enter__.return_value
+        mock_resp.status = 201
+        mock_verify.return_value = {'uid': 'uid-brevo-ok', 'email': 'brevo@sanatery.test'}
+
+        res = self.client.post(
+            '/api/auth/register/init/',
+            {'full_name': 'Brevo User', 'phone': '9876543226'},
+            format='json',
+            **self._auth_header('tok'),
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(res.data.get('data', {}).get('otp_sent'))
+        self.assertTrue(mock_urlopen.called)
+        sent_req = mock_urlopen.call_args.args[0]
+        self.assertEqual(sent_req.get_header('Api-key'), 'xkeysib-test-brevo-key')
+        self.assertNotIn('otp', str(res.data).lower().replace('otp_sent', ''))
 
     def test_sensitive_data_log_filter(self):
         import logging

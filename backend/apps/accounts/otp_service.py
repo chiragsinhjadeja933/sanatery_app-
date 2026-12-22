@@ -1,8 +1,11 @@
 import hashlib
 import hmac
+import json
 import logging
 import secrets
 from datetime import timedelta
+from urllib import error as urllib_error
+from urllib import request as urllib_request
 
 from django.conf import settings
 from django.core.mail import send_mail
@@ -52,7 +55,16 @@ def _hash_otp(otp_code: str, salt: str) -> str:
     return hmac.new(key, message, hashlib.sha256).hexdigest()
 
 
+def _is_brevo_configured() -> bool:
+    return bool(
+        getattr(settings, 'BREVO_API_KEY', '')
+        and getattr(settings, 'DEFAULT_FROM_EMAIL', '')
+    )
+
+
 def is_email_delivery_configured() -> bool:
+    if _is_brevo_configured():
+        return True
     backend = getattr(settings, 'EMAIL_BACKEND', '')
     if backend in (
         'django.core.mail.backends.locmem.EmailBackend',
@@ -66,11 +78,65 @@ def is_email_delivery_configured() -> bool:
     )
 
 
+def _send_via_brevo_api(
+    recipient_email: str,
+    subject: str,
+    plain_message: str,
+    full_name: str = '',
+) -> None:
+    api_key = getattr(settings, 'BREVO_API_KEY', '').strip()
+    api_url = getattr(settings, 'BREVO_API_URL', 'https://api.brevo.com/v3/smtp/email').strip()
+    sender_email = getattr(settings, 'DEFAULT_FROM_EMAIL', '').strip()
+    timeout = getattr(settings, 'EMAIL_TIMEOUT', 15)
+
+    payload = {
+        'sender': {'name': 'Sanatery App', 'email': sender_email},
+        'to': [{'email': recipient_email, **({'name': full_name} if full_name else {})}],
+        'subject': subject,
+        'textContent': plain_message,
+    }
+    req = urllib_request.Request(
+        api_url,
+        data=json.dumps(payload).encode('utf-8'),
+        headers={
+            'accept': 'application/json',
+            'api-key': api_key,
+            'content-type': 'application/json',
+        },
+        method='POST',
+    )
+    try:
+        with urllib_request.urlopen(req, timeout=timeout) as resp:
+            status_code = getattr(resp, 'status', 200)
+            if status_code < 200 or status_code >= 300:
+                raise EmailDeliveryFailedError(
+                    'Unable to deliver verification email. Please try again later.'
+                )
+    except urllib_error.HTTPError as exc:
+        logger.error(
+            'Brevo email API failed for recipient domain=%s: HTTP %s',
+            recipient_email.split('@')[-1],
+            exc.code,
+        )
+        raise EmailDeliveryFailedError(
+            'Unable to send verification email right now. Please try again shortly.'
+        ) from exc
+    except Exception as exc:
+        logger.error(
+            'Brevo email API failed for recipient domain=%s: %s',
+            recipient_email.split('@')[-1],
+            type(exc).__name__,
+        )
+        raise EmailDeliveryFailedError(
+            'Unable to send verification email right now. Please try again shortly.'
+        ) from exc
+
+
 def _send_otp_email(recipient_email: str, otp_code: str, expiry_minutes: int, full_name: str = '') -> None:
     if not is_email_delivery_configured():
         raise EmailDeliveryNotConfiguredError(
             'Email delivery service is not configured on the server. '
-            'Configure EMAIL_HOST, EMAIL_HOST_USER, EMAIL_HOST_PASSWORD, and DEFAULT_FROM_EMAIL.'
+            'Configure BREVO_API_KEY (or EMAIL_HOST/EMAIL_HOST_USER/EMAIL_HOST_PASSWORD) and DEFAULT_FROM_EMAIL.'
         )
 
     greeting = f'Hello {full_name},' if full_name else 'Hello,'
@@ -84,6 +150,15 @@ def _send_otp_email(recipient_email: str, otp_code: str, expiry_minutes: int, fu
         f'Regards,\n'
         f'Sanatery App Administration'
     )
+
+    if _is_brevo_configured():
+        _send_via_brevo_api(
+            recipient_email=recipient_email,
+            subject=subject,
+            plain_message=plain_message,
+            full_name=full_name,
+        )
+        return
 
     try:
         sent_count = send_mail(

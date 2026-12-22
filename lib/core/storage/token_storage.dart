@@ -151,6 +151,11 @@ class TokenStorage {
   }
 
   static Future<String> getBaseUrl() async {
+    if (kReleaseMode) {
+      // Production builds must always use the compile-time --dart-define API_BASE_URL
+      // (never allow a stale localhost/HTTP override from device storage).
+      return ApiEndpoints.defaultBaseUrl;
+    }
     try {
       final prefs = await SharedPreferences.getInstance();
       return prefs.getString(_keyBaseUrl) ?? ApiEndpoints.defaultBaseUrl;

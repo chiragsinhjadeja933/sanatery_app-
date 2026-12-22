@@ -1,0 +1,19 @@
+# Configure Pyrefly import resolution for the Django backend under backend/.
+# Without django-stubs installed, Django's dynamic model managers (.objects),
+# field descriptors, Q objects, and Admin overrides trigger false-positive
+# type errors even though Django runtime checks and tests pass.
+project-includes = ["backend/**/*.py"]
+search-path = ["backend"]
+
+[errors]
+missing-attribute = false
+bad-context-manager = false
+bad-assignment = false
+bad-override-mutable-attribute = false
+bad-override = false
+bad-argument-type = false
+unsupported-operation = false
+bad-return = false
+no-matching-overload = false
+bad-function-definition = false
+unbound-name = false

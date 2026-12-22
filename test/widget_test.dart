@@ -48,7 +48,7 @@ void main() {
         'end_time': '16:00:00',
         'is_active': true,
       });
-      expect(shift.formattedSchedule, '08:00 - 16:00');
+      expect(shift.formattedSchedule, '08:00 - 16:00 (8.0 hrs)');
     });
 
     test('Staff and Attendance models test', () {

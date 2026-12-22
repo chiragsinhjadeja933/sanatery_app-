@@ -1,9 +1,14 @@
 from django.contrib import admin
 from django.urls import path, include
 
+from apps.core.views import HealthCheckView
+
 urlpatterns = [
     path('admin/', admin.site.urls),
-    
+
+    # Health check (load balancer / uptime probe)
+    path('api/health/', HealthCheckView.as_view(), name='health-check'),
+
     # API Endpoints
     path('api/', include('apps.accounts.urls')),
     path('api/', include('apps.departments.urls')),

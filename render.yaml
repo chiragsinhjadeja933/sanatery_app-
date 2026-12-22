@@ -1,0 +1,66 @@
+# Render Blueprint for Sanatery App Backend + Managed PostgreSQL
+# Deploy via: Render Dashboard -> New -> Blueprint -> connect this repo.
+# Set secrets marked sync: false in Render Dashboard Environment tab.
+
+databases:
+  - name: sanatery-postgres
+    plan: free
+    databaseName: sanatery_db
+    user: sanatery_user
+    postgresMajorVersion: 16
+
+services:
+  - type: web
+    name: sanatery-backend
+    runtime: docker
+    plan: free
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health/
+    envVars:
+      - key: DJANGO_DEBUG
+        value: "False"
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+      - key: USE_SQLITE
+        value: "False"
+      - key: DB_SSL_REQUIRE
+        value: "True"
+      - key: DB_CONN_MAX_AGE
+        value: "60"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: sanatery-postgres
+          property: connectionString
+      - key: DJANGO_ALLOWED_HOSTS
+        sync: false
+      - key: CSRF_TRUSTED_ORIGINS
+        sync: false
+      - key: CORS_ALLOW_ALL_ORIGINS
+        value: "False"
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false
+      - key: FIREBASE_PROJECT_ID
+        value: sanatery-app
+      - key: FIREBASE_CHECK_REVOKED
+        value: "True"
+      - key: FIREBASE_CREDENTIALS_JSON
+        sync: false
+      - key: EMAIL_BACKEND
+        value: django.core.mail.backends.smtp.EmailBackend
+      - key: EMAIL_HOST
+        value: smtp.gmail.com
+      - key: EMAIL_PORT
+        value: "587"
+      - key: EMAIL_USE_TLS
+        value: "True"
+      - key: EMAIL_USE_SSL
+        value: "False"
+      - key: EMAIL_HOST_USER
+        sync: false
+      - key: EMAIL_HOST_PASSWORD
+        sync: false
+      - key: DEFAULT_FROM_EMAIL
+        sync: false
+      - key: WEB_CONCURRENCY
+        value: "2"

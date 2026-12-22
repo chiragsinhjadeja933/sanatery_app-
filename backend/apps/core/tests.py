@@ -170,3 +170,18 @@ class FactorySystemTests(TestCase):
         generated, skipped = PayrollCalculator.generate_monthly_payroll(month=5, year=2026)
         self.assertIn(self.staff.employee_code, skipped)
         self.assertEqual(len(generated), 0)
+
+    def test_health_check_ok(self):
+        response = self.client.get('/api/health/')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        data = response.data.get('data', response.data)
+        self.assertEqual(data.get('status'), 'ok')
+        self.assertEqual(data.get('database'), 'ok')
+
+    @patch('apps.core.views.connection.cursor', side_effect=RuntimeError('db down'))
+    def test_health_check_db_failure_returns_503(self, _mock_cursor):
+        response = self.client.get('/api/health/')
+        self.assertEqual(response.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+        data = response.data.get('data', response.data)
+        self.assertEqual(data.get('database'), 'unavailable')
+

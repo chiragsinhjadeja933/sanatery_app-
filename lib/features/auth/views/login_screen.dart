@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/constants/app_colors.dart';
@@ -62,22 +63,24 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
     return Scaffold(
       backgroundColor: AppColors.background,
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        actions: [
-          IconButton(
-            tooltip: 'Server Settings',
-            icon: const Icon(Icons.settings_outlined, color: AppColors.textSecondary),
-            onPressed: () => showServerSettingsSheet(
-              context,
-              currentUrl: authState.baseUrl,
-              onSave: (url) => ref.read(authProvider.notifier).updateBaseUrl(url),
-            ),
-          ),
-          const SizedBox(width: 8),
-        ],
-      ),
+      appBar: kDebugMode
+          ? AppBar(
+              backgroundColor: Colors.transparent,
+              elevation: 0,
+              actions: [
+                IconButton(
+                  tooltip: 'Server Settings',
+                  icon: const Icon(Icons.settings_outlined, color: AppColors.textSecondary),
+                  onPressed: () => showServerSettingsSheet(
+                    context,
+                    currentUrl: authState.baseUrl,
+                    onSave: (url) => ref.read(authProvider.notifier).updateBaseUrl(url),
+                  ),
+                ),
+                const SizedBox(width: 8),
+              ],
+            )
+          : null,
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(

@@ -23,13 +23,19 @@ class AuthBrandHeader extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Container(
-              width: 44,
-              height: 44,
+              width: 48,
+              height: 48,
               decoration: BoxDecoration(
-                color: AppColors.primary,
+                color: Colors.black,
                 borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: AppColors.primary.withAlpha(25)),
               ),
-              child: Icon(icon, color: AppColors.accent, size: 24),
+              clipBehavior: Clip.antiAlias,
+              child: Image.asset(
+                'assets/images/logo.jpeg',
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) => Icon(icon, color: AppColors.accent, size: 24),
+              ),
             ),
             const SizedBox(width: 12),
             Column(

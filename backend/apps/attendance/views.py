@@ -13,6 +13,7 @@ from apps.core.permissions import (
     IsManagerOrAdmin,
     IsUserRoleOrAbove,
     get_linked_staff,
+    is_admin_user,
     is_manager_or_admin,
 )
 from apps.payroll.models import Payroll
@@ -92,6 +93,10 @@ class AttendanceViewSet(viewsets.ModelViewSet):
                 qs = qs.filter(staff__user_id=user.id)
             else:
                 return qs.none()
+        elif not is_admin_user(user):
+            qs = qs.exclude(staff__user__role='MANAGER').exclude(
+                staff__department__name__iexact='Manager'
+            )
         return self._apply_filters(qs, include_org_filters=can_manage, allow_staff_filter=True)
 
     @action(detail=False, methods=['get'], permission_classes=[IsUserRoleOrAbove])
@@ -132,8 +137,12 @@ class AttendanceViewSet(viewsets.ModelViewSet):
         else:
             target_date = timezone.localdate()
 
-        total_active_staff = Staff.objects.filter(status=Staff.Status.ACTIVE).count()
+        staff_qs = Staff.objects.filter(status=Staff.Status.ACTIVE)
         records = Attendance.objects.filter(date=target_date)
+        if not is_admin_user(request.user):
+            staff_qs = staff_qs.exclude(user__role='MANAGER').exclude(department__name__iexact='Manager')
+            records = records.exclude(staff__user__role='MANAGER').exclude(staff__department__name__iexact='Manager')
+        total_active_staff = staff_qs.count()
 
         present_count = records.filter(status=Attendance.Status.PRESENT).count()
         half_day_count = records.filter(status=Attendance.Status.HALF_DAY).count()
@@ -171,6 +180,8 @@ class AttendanceViewSet(viewsets.ModelViewSet):
 
         dept_id = request.query_params.get('department')
         staff_qs = Staff.objects.filter(status=Staff.Status.ACTIVE).select_related('department', 'shift')
+        if not is_admin_user(request.user):
+            staff_qs = staff_qs.exclude(user__role='MANAGER').exclude(department__name__iexact='Manager')
         if dept_id:
             staff_qs = staff_qs.filter(department_id=dept_id)
 

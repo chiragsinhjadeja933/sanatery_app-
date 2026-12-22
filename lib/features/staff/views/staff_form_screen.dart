@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -7,7 +9,9 @@ import '../../../core/utils/validators.dart';
 import '../../../core/widgets/custom_button.dart';
 import '../../../core/widgets/custom_text_field.dart';
 import '../../auth/providers/auth_provider.dart';
+import '../../auth/providers/onboarding_provider.dart';
 import '../../auth/providers/user_provider.dart';
+import '../../auth/widgets/auth_widgets.dart';
 import '../../departments/providers/department_provider.dart';
 import '../../departments/views/departments_screen.dart';
 import '../../shifts/providers/shift_provider.dart';
@@ -20,6 +24,8 @@ class StaffFormScreen extends ConsumerStatefulWidget {
   final int? linkedUserId;
   final String? initialFullName;
   final String? initialPhone;
+  final String? initialDesignation;
+  final String? initialDepartmentName;
 
   const StaffFormScreen({
     super.key,
@@ -27,6 +33,8 @@ class StaffFormScreen extends ConsumerStatefulWidget {
     this.linkedUserId,
     this.initialFullName,
     this.initialPhone,
+    this.initialDesignation,
+    this.initialDepartmentName,
   });
 
   @override
@@ -41,13 +49,28 @@ class _StaffFormScreenState extends ConsumerState<StaffFormScreen> {
   late final TextEditingController _desigController;
   late final TextEditingController _salaryController;
   late final TextEditingController _salaryReasonController;
+  final TextEditingController _emailController = TextEditingController();
+  final TextEditingController _tempPasswordController = TextEditingController();
+  final TextEditingController _confirmTempPasswordController =
+      TextEditingController();
 
   DateTime _joiningDate = DateTime.now();
   DateTime _salaryEffectiveDate = DateTime.now();
   int? _selectedDepartmentId;
   int? _selectedShiftId;
+  bool _obscurePassword = true;
+  bool _obscureConfirmPassword = true;
   bool _isSaving = false;
   String? _submitError;
+  String _operationId = _generateOperationId();
+
+  static String _generateOperationId() {
+    final rand = Random.secure();
+    final suffix = rand.nextInt(1 << 30).toRadixString(16);
+    return 'usr-create-${DateTime.now().microsecondsSinceEpoch}-$suffix';
+  }
+
+  String _newOperationId() => _generateOperationId();
 
   @override
   void initState() {
@@ -60,7 +83,9 @@ class _StaffFormScreenState extends ConsumerState<StaffFormScreen> {
     _phoneController = TextEditingController(
       text: s?.phone ?? widget.initialPhone ?? '',
     );
-    _desigController = TextEditingController(text: s?.designation ?? '');
+    _desigController = TextEditingController(
+      text: s?.designation ?? widget.initialDesignation ?? '',
+    );
     _salaryController = TextEditingController(
       text: s != null ? s.monthlySalary.toStringAsFixed(2) : '25000',
     );
@@ -86,6 +111,9 @@ class _StaffFormScreenState extends ConsumerState<StaffFormScreen> {
     _desigController.dispose();
     _salaryController.dispose();
     _salaryReasonController.dispose();
+    _emailController.dispose();
+    _tempPasswordController.dispose();
+    _confirmTempPasswordController.dispose();
     super.dispose();
   }
 
@@ -129,7 +157,71 @@ class _StaffFormScreenState extends ConsumerState<StaffFormScreen> {
     setState(() => _isSaving = true);
 
     final isEditing = widget.staff != null;
+    final shouldProvisionLogin =
+        !isEditing && widget.linkedUserId == null && isManagerOrAdmin;
     bool ok = false;
+
+    if (shouldProvisionLogin) {
+      final phoneE164 = Validators.normalizePhoneToE164(_phoneController.text);
+      final salaryVal = isManagerOrAdmin
+          ? (double.tryParse(_salaryController.text.trim()) ?? 0)
+          : 0.0;
+      final res = await ref
+          .read(onboardingRepositoryProvider)
+          .createManagedUser(
+            fullName: _nameController.text.trim(),
+            phoneE164: phoneE164,
+            employeeCode: _codeController.text.trim().toUpperCase(),
+            email: Validators.normalizeEmail(_emailController.text),
+            departmentId: _selectedDepartmentId!,
+            shiftId: _selectedShiftId,
+            designation: _desigController.text.trim(),
+            joiningDate: Formatters.formatApiDate(_joiningDate),
+            monthlySalary: salaryVal.toStringAsFixed(2),
+            temporaryPassword: _tempPasswordController.text,
+            operationId: _operationId,
+          );
+
+      if (!mounted) return;
+      setState(() => _isSaving = false);
+
+      if (res.success && res.data != null) {
+        _tempPasswordController.clear();
+        _confirmTempPasswordController.clear();
+        await ref.read(staffProvider.notifier).fetchStaffList();
+        await ref.read(userProvider.notifier).fetchAll();
+        if (!mounted) return;
+        final created = res.data!;
+        await showDialog<void>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            backgroundColor: Colors.white,
+            title: const Text('Staff & Login Account Created'),
+            content: Text(
+              'Created staff profile ${created.employeeCode} and login account for ${created.user.fullName} (${created.user.email}). Share the temporary password securely; the employee must change it on first sign-in.',
+            ),
+            actions: [
+              ElevatedButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Done'),
+              ),
+            ],
+          ),
+        );
+        if (mounted) Navigator.pop(context, true);
+        return;
+      }
+
+      if (!res.isRetryable && res.statusCode != null && res.statusCode! < 500) {
+        _operationId = _newOperationId();
+      }
+      final errMsg = res.detailedMessage;
+      setState(() => _submitError = errMsg);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(errMsg), backgroundColor: AppColors.danger),
+      );
+      return;
+    }
 
     if (isEditing) {
       final updateData = <String, dynamic>{
@@ -218,18 +310,67 @@ class _StaffFormScreenState extends ConsumerState<StaffFormScreen> {
     }
   }
 
+  ({String? lastCode, String nextCode}) _computeEmployeeCodeHint(
+    List<StaffModel> staffList,
+  ) {
+    final valid = staffList
+        .where((s) => s.employeeCode.trim().isNotEmpty)
+        .toList();
+    if (valid.isEmpty) {
+      return (lastCode: null, nextCode: 'EMP001');
+    }
+
+    final existingUpper = valid
+        .map((s) => s.employeeCode.trim().toUpperCase())
+        .toSet();
+    final latest = valid.reduce((a, b) => a.id >= b.id ? a : b);
+    final lastCode = latest.employeeCode.trim().toUpperCase();
+
+    final match = RegExp(r'^(.*?)(\d+)$').firstMatch(lastCode);
+    if (match != null) {
+      final prefix = match.group(1)!;
+      final digits = match.group(2)!;
+      var nextNum = (int.tryParse(digits) ?? 0) + 1;
+      var candidate = '$prefix${nextNum.toString().padLeft(digits.length, '0')}';
+      while (existingUpper.contains(candidate.toUpperCase())) {
+        nextNum++;
+        candidate = '$prefix${nextNum.toString().padLeft(digits.length, '0')}';
+      }
+      return (lastCode: lastCode, nextCode: candidate);
+    }
+
+    var suffix = valid.length + 1;
+    var candidate = 'EMP${suffix.toString().padLeft(3, '0')}';
+    while (existingUpper.contains(candidate.toUpperCase())) {
+      suffix++;
+      candidate = 'EMP${suffix.toString().padLeft(3, '0')}';
+    }
+    return (lastCode: lastCode, nextCode: candidate);
+  }
+
   @override
   Widget build(BuildContext context) {
     final deptState = ref.watch(departmentProvider);
     final shiftState = ref.watch(shiftProvider);
+    final staffList = ref.watch(staffProvider).staffList;
+    final codeInfo = _computeEmployeeCodeHint(staffList);
     final authState = ref.watch(authProvider);
     final isManagerOrAdmin = authState.user?.isManagerOrAdmin ?? false;
-    final isAdmin = authState.user?.isAdmin ?? false;
     final isEditing = widget.staff != null;
+    final showLoginAccountSection =
+        !isEditing && widget.linkedUserId == null && isManagerOrAdmin;
 
-    // Auto select first department if none selected
+    // Auto select requested initial department (e.g. 'Manager') or first department
     if (_selectedDepartmentId == null && deptState.departments.isNotEmpty) {
-      _selectedDepartmentId = deptState.departments.first.id;
+      final preferredName = widget.initialDepartmentName?.trim().toLowerCase();
+      if (preferredName != null && preferredName.isNotEmpty) {
+        final matched = deptState.departments
+            .where((d) => d.name.trim().toLowerCase() == preferredName)
+            .firstOrNull;
+        _selectedDepartmentId = matched?.id ?? deptState.departments.first.id;
+      } else {
+        _selectedDepartmentId = deptState.departments.first.id;
+      }
     }
     if (_selectedShiftId == null && shiftState.shifts.isNotEmpty) {
       _selectedShiftId = shiftState.shifts.first.id;
@@ -268,13 +409,14 @@ class _StaffFormScreenState extends ConsumerState<StaffFormScreen> {
                     ),
                     const SizedBox(height: 16),
                     Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Expanded(
                           flex: 2,
                           child: CustomTextField(
                             label: 'Employee Code',
                             controller: _codeController,
-                            hint: 'EMP007',
+                            hint: isEditing ? 'EMP001' : codeInfo.nextCode,
                             validator: (v) =>
                                 Validators.requiredField(v, 'Employee Code'),
                           ),
@@ -292,6 +434,19 @@ class _StaffFormScreenState extends ConsumerState<StaffFormScreen> {
                         ),
                       ],
                     ),
+                    if (!isEditing) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        codeInfo.lastCode != null
+                            ? 'Last used: ${codeInfo.lastCode}  •  Suggested next: ${codeInfo.nextCode}'
+                            : 'No previous code yet  •  Suggested: ${codeInfo.nextCode}',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 16),
                     CustomTextField(
                       label: 'Full Name',
@@ -300,6 +455,70 @@ class _StaffFormScreenState extends ConsumerState<StaffFormScreen> {
                       validator: (v) =>
                           Validators.requiredField(v, 'Full Name'),
                     ),
+                    if (showLoginAccountSection) ...[
+                      const SizedBox(height: 16),
+                      CustomTextField(
+                        label: 'Email Address',
+                        controller: _emailController,
+                        hint: 'employee@company.com',
+                        keyboardType: TextInputType.emailAddress,
+                        prefixIcon: const Icon(Icons.email_outlined, size: 20),
+                        validator: Validators.emailField,
+                      ),
+                      const SizedBox(height: 16),
+                      CustomTextField(
+                        label: 'Password',
+                        controller: _tempPasswordController,
+                        hint: 'Create a strong password',
+                        obscureText: _obscurePassword,
+                        onChanged: (_) => setState(() {}),
+                        prefixIcon: const Icon(Icons.lock_outline, size: 20),
+                        suffixIcon: IconButton(
+                          tooltip: _obscurePassword
+                              ? 'Show password'
+                              : 'Hide password',
+                          icon: Icon(
+                            _obscurePassword
+                                ? Icons.visibility_off_outlined
+                                : Icons.visibility_outlined,
+                          ),
+                          onPressed: () => setState(
+                            () => _obscurePassword = !_obscurePassword,
+                          ),
+                        ),
+                        validator: Validators.passwordField,
+                      ),
+                      const SizedBox(height: 10),
+                      PasswordRequirementsList(
+                        password: _tempPasswordController.text,
+                      ),
+                      const SizedBox(height: 16),
+                      CustomTextField(
+                        label: 'Confirm Password',
+                        controller: _confirmTempPasswordController,
+                        hint: 'Re-enter your password',
+                        obscureText: _obscureConfirmPassword,
+                        prefixIcon: const Icon(Icons.lock_outline, size: 20),
+                        suffixIcon: IconButton(
+                          tooltip: _obscureConfirmPassword
+                              ? 'Show password'
+                              : 'Hide password',
+                          icon: Icon(
+                            _obscureConfirmPassword
+                                ? Icons.visibility_off_outlined
+                                : Icons.visibility_outlined,
+                          ),
+                          onPressed: () => setState(
+                            () => _obscureConfirmPassword =
+                                !_obscureConfirmPassword,
+                          ),
+                        ),
+                        validator: (v) => Validators.confirmPasswordField(
+                          v,
+                          _tempPasswordController.text,
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 16),
                     CustomTextField(
                       label: 'Designation / Role',
@@ -380,13 +599,48 @@ class _StaffFormScreenState extends ConsumerState<StaffFormScreen> {
                     ),
                     const SizedBox(height: 16),
 
-                    // Department Dropdown
-                    const Text(
-                      'Department',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                      ),
+                    // Department Header + Always-visible Add Department Button
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text(
+                          'Department',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        if (isManagerOrAdmin)
+                          TextButton.icon(
+                            onPressed: () async {
+                              await Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => const DepartmentsScreen(),
+                                ),
+                              );
+                              if (!mounted) return;
+                              final depts =
+                                  ref.read(departmentProvider).departments;
+                              if (_selectedDepartmentId == null &&
+                                  depts.isNotEmpty) {
+                                setState(() {
+                                  _selectedDepartmentId = depts.first.id;
+                                });
+                              }
+                            },
+                            icon: const Icon(Icons.add, size: 16),
+                            label: const Text('Add Department'),
+                            style: TextButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                          ),
+                      ],
                     ),
                     const SizedBox(height: 6),
                     if (deptState.isLoading && deptState.departments.isEmpty)
@@ -430,41 +684,13 @@ class _StaffFormScreenState extends ConsumerState<StaffFormScreen> {
                           color: AppColors.warningLight,
                           borderRadius: BorderRadius.circular(12),
                         ),
-                        child: Row(
-                          children: [
-                            const Expanded(
-                              child: Text(
-                                'No departments configured yet. Create a department first.',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: AppColors.warningDark,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                            if (isAdmin)
-                              TextButton.icon(
-                                onPressed: () async {
-                                  await Navigator.push(
-                                    context,
-                                    MaterialPageRoute(
-                                      builder: (_) => const DepartmentsScreen(),
-                                    ),
-                                  );
-                                  if (!mounted) return;
-                                  final depts =
-                                      ref.read(departmentProvider).departments;
-                                  if (_selectedDepartmentId == null &&
-                                      depts.isNotEmpty) {
-                                    setState(() {
-                                      _selectedDepartmentId = depts.first.id;
-                                    });
-                                  }
-                                },
-                                icon: const Icon(Icons.add, size: 16),
-                                label: const Text('Add'),
-                              ),
-                          ],
+                        child: const Text(
+                          'No departments configured yet. Tap "Add Department" above to create one.',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: AppColors.warningDark,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       )
                     else
@@ -498,13 +724,47 @@ class _StaffFormScreenState extends ConsumerState<StaffFormScreen> {
 
                     const SizedBox(height: 16),
 
-                    // Shift Dropdown
-                    const Text(
-                      'Work Shift',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                      ),
+                    // Shift Header + Always-visible Add Shift Button
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text(
+                          'Work Shift',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        if (isManagerOrAdmin)
+                          TextButton.icon(
+                            onPressed: () async {
+                              await Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => const ShiftsScreen(),
+                                ),
+                              );
+                              if (!mounted) return;
+                              final shifts = ref.read(shiftProvider).shifts;
+                              if (_selectedShiftId == null &&
+                                  shifts.isNotEmpty) {
+                                setState(() {
+                                  _selectedShiftId = shifts.first.id;
+                                });
+                              }
+                            },
+                            icon: const Icon(Icons.add, size: 16),
+                            label: const Text('Add Shift'),
+                            style: TextButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                          ),
+                      ],
                     ),
                     const SizedBox(height: 6),
                     if (shiftState.isLoading && shiftState.shifts.isEmpty)
@@ -573,40 +833,13 @@ class _StaffFormScreenState extends ConsumerState<StaffFormScreen> {
                             setState(() => _selectedShiftId = val),
                       ),
                       if (shiftState.shifts.isEmpty) ...[
-                        const SizedBox(height: 8),
-                        Row(
-                          children: [
-                            const Expanded(
-                              child: Text(
-                                'No work shifts configured yet (optional).',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: AppColors.textSecondary,
-                                ),
-                              ),
-                            ),
-                            if (isAdmin)
-                              TextButton.icon(
-                                onPressed: () async {
-                                  await Navigator.push(
-                                    context,
-                                    MaterialPageRoute(
-                                      builder: (_) => const ShiftsScreen(),
-                                    ),
-                                  );
-                                  if (!mounted) return;
-                                  final shifts = ref.read(shiftProvider).shifts;
-                                  if (_selectedShiftId == null &&
-                                      shifts.isNotEmpty) {
-                                    setState(() {
-                                      _selectedShiftId = shifts.first.id;
-                                    });
-                                  }
-                                },
-                                icon: const Icon(Icons.add, size: 16),
-                                label: const Text('Add Shift'),
-                              ),
-                          ],
+                        const SizedBox(height: 6),
+                        const Text(
+                          'No work shifts configured yet (optional). Tap "Add Shift" above to create one.',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: AppColors.textSecondary,
+                          ),
                         ),
                       ],
                     ],

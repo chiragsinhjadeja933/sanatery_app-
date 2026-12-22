@@ -235,6 +235,53 @@ class PayrollCalculator:
         return generated_records, skipped_finalized
 
     @classmethod
+    def recalculate_draft_payrolls_for_staff_month(
+        cls,
+        *,
+        staff_ids: list[int],
+        month: int,
+        year: int,
+    ) -> list[Payroll]:
+        """
+        Recalculates existing DRAFT payroll rows for the specified staff and period.
+        Never touches FINALIZED payrolls and never creates payrolls for periods that
+        have not been generated yet.
+        """
+        if not staff_ids:
+            return []
+
+        unique_ids = list(set(staff_ids))
+        with transaction.atomic():
+            drafts = list(
+                Payroll.objects.select_for_update()
+                .select_related('staff')
+                .filter(
+                    staff_id__in=unique_ids,
+                    month=month,
+                    year=year,
+                    status=Payroll.Status.DRAFT,
+                )
+                .order_by('id')
+            )
+            if not drafts:
+                return []
+
+            updated: list[Payroll] = []
+            for draft in drafts:
+                recalc = cls.calculate_employee_payroll(
+                    draft.staff,
+                    month=draft.month,
+                    year=draft.year,
+                    other_bonuses=draft.other_bonuses,
+                    other_deductions=draft.other_deductions,
+                )
+                for key, val in recalc.items():
+                    setattr(draft, key, val)
+                draft.save()
+                updated.append(draft)
+            return updated
+
+    @classmethod
     def _validate_payroll_for_finalization(cls, payroll: Payroll, approved_advance_total: Decimal | None = None) -> None:
         if payroll.status != Payroll.Status.DRAFT:
             raise ValidationError(

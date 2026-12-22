@@ -99,7 +99,7 @@ class _DepartmentsScreenState extends ConsumerState<DepartmentsScreen> {
   Widget build(BuildContext context) {
     final deptState = ref.watch(departmentProvider);
     final authState = ref.watch(authProvider);
-    final isAdmin = authState.user?.isAdmin ?? false;
+    final canManage = authState.user?.isManagerOrAdmin ?? false;
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -114,8 +114,9 @@ class _DepartmentsScreenState extends ConsumerState<DepartmentsScreen> {
           ),
         ],
       ),
-      floatingActionButton: isAdmin
+      floatingActionButton: canManage
           ? FloatingActionButton.extended(
+              heroTag: 'fab_add_department',
               backgroundColor: AppColors.primary,
               foregroundColor: Colors.white,
               icon: const Icon(Icons.add),
@@ -140,12 +141,12 @@ class _DepartmentsScreenState extends ConsumerState<DepartmentsScreen> {
           if (deptState.departments.isEmpty) {
             return EmptyStateView(
               title: 'No Departments Found',
-              message: isAdmin
+              message: canManage
                   ? 'Get started by creating the first factory floor department.'
-                  : 'No departments have been configured yet. Please ask an Administrator to add departments.',
-              buttonText: isAdmin ? 'Add Department' : null,
+                  : 'No departments have been configured yet. Please ask a Manager or Administrator to add departments.',
+              buttonText: canManage ? 'Add Department' : null,
               onButtonPressed:
-                  isAdmin ? () => _showAddEditDepartmentDialog() : null,
+                  canManage ? () => _showAddEditDepartmentDialog() : null,
             );
           }
 
@@ -219,7 +220,7 @@ class _DepartmentsScreenState extends ConsumerState<DepartmentsScreen> {
                           ],
                         ),
                       ),
-                      if (isAdmin) ...[
+                      if (canManage) ...[
                         IconButton(
                           icon: const Icon(
                             Icons.edit_outlined,

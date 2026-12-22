@@ -6,7 +6,7 @@ from rest_framework.views import APIView
 
 from apps.advances.models import AdvanceSalary
 from apps.attendance.models import Attendance
-from apps.core.permissions import IsManagerOrAdmin, IsUserRoleOrAbove, get_linked_staff
+from apps.core.permissions import IsManagerOrAdmin, IsUserRoleOrAbove, get_linked_staff, is_admin_user
 from apps.departments.models import Department
 from apps.payroll.models import Payroll
 from apps.payroll.serializers import CanonicalPayrollSerializer
@@ -27,12 +27,27 @@ class DashboardKPIView(APIView):
         current_month = today.month
         current_year = today.year
 
-        total_active_staff = Staff.objects.filter(status=Staff.Status.ACTIVE).count()
-        total_inactive_staff = Staff.objects.filter(status=Staff.Status.INACTIVE).count()
-        total_departments = Department.objects.filter(is_active=True).count()
-        total_shifts = Shift.objects.filter(is_active=True).count()
-
+        staff_qs = Staff.objects.all()
+        dept_qs = Department.objects.filter(is_active=True)
         today_records = Attendance.objects.filter(date=today)
+        month_payrolls = Payroll.objects.filter(month=current_month, year=current_year)
+        month_advances = AdvanceSalary.objects.filter(
+            date__month=current_month,
+            date__year=current_year,
+            status__in=[AdvanceSalary.Status.APPROVED, AdvanceSalary.Status.DEDUCTED],
+        )
+
+        if not is_admin_user(request.user):
+            staff_qs = staff_qs.exclude(user__role='MANAGER').exclude(department__name__iexact='Manager')
+            dept_qs = dept_qs.exclude(name__iexact='Manager')
+            today_records = today_records.exclude(staff__user__role='MANAGER').exclude(staff__department__name__iexact='Manager')
+            month_payrolls = month_payrolls.exclude(staff__user__role='MANAGER').exclude(staff__department__name__iexact='Manager')
+            month_advances = month_advances.exclude(staff__user__role='MANAGER').exclude(staff__department__name__iexact='Manager')
+
+        total_active_staff = staff_qs.filter(status=Staff.Status.ACTIVE).count()
+        total_inactive_staff = staff_qs.filter(status=Staff.Status.INACTIVE).count()
+        total_departments = dept_qs.count()
+        total_shifts = Shift.objects.filter(is_active=True).count()
         present_today = today_records.filter(status=Attendance.Status.PRESENT).count()
         half_day_today = today_records.filter(status=Attendance.Status.HALF_DAY).count()
         absent_today = today_records.filter(status=Attendance.Status.ABSENT).count()
@@ -58,16 +73,10 @@ class DashboardKPIView(APIView):
             },
         }
 
-        month_payrolls = Payroll.objects.filter(month=current_month, year=current_year)
         total_payroll_net = month_payrolls.aggregate(total=Sum('net_salary'))['total'] or Decimal('0.00')
         finalized_count = month_payrolls.filter(status=Payroll.Status.FINALIZED).count()
         draft_count = month_payrolls.filter(status=Payroll.Status.DRAFT).count()
 
-        month_advances = AdvanceSalary.objects.filter(
-            date__month=current_month,
-            date__year=current_year,
-            status__in=[AdvanceSalary.Status.APPROVED, AdvanceSalary.Status.DEDUCTED],
-        )
         total_advances_amount = month_advances.aggregate(total=Sum('amount'))['total'] or Decimal('0.00')
 
         payload["current_month_payroll"] = {

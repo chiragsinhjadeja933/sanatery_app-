@@ -10,6 +10,7 @@ from apps.core.permissions import (
     IsManagerOrAdmin,
     IsUserRoleOrAbove,
     get_linked_staff,
+    is_admin_user,
     is_manager_or_admin,
 )
 from .models import Payroll
@@ -75,6 +76,10 @@ class PayrollViewSet(viewsets.ReadOnlyModelViewSet):
                 qs = qs.filter(staff__user_id=user.id)
             else:
                 return qs.none()
+        elif not is_admin_user(user):
+            qs = qs.exclude(staff__user__role='MANAGER').exclude(
+                staff__department__name__iexact='Manager'
+            )
         return self._apply_filters(qs, include_org_filters=can_manage, allow_staff_filter=True)
 
     @action(detail=False, methods=['get'], permission_classes=[IsUserRoleOrAbove])
@@ -186,6 +191,10 @@ class PayrollViewSet(viewsets.ReadOnlyModelViewSet):
         year = request.query_params.get('year', now.year)
 
         payrolls = Payroll.objects.filter(month=month, year=year)
+        if not is_admin_user(request.user):
+            payrolls = payrolls.exclude(staff__user__role='MANAGER').exclude(
+                staff__department__name__iexact='Manager'
+            )
 
         total_net = payrolls.aggregate(total=Sum('net_salary'))['total'] or 0.00
         total_gross = payrolls.aggregate(total=Sum('gross_salary'))['total'] or 0.00

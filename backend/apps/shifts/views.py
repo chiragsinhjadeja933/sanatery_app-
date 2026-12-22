@@ -1,5 +1,5 @@
 from rest_framework import viewsets
-from apps.core.permissions import IsAdminRole, IsUserRoleOrAbove
+from apps.core.permissions import IsManagerOrAdmin, IsUserRoleOrAbove
 from .models import Shift
 from .serializers import ShiftSerializer
 
@@ -7,7 +7,7 @@ class ShiftViewSet(viewsets.ModelViewSet):
     """
     Shift CRUD ViewSet.
     - All operational active users can list/retrieve shifts.
-    - Only ADMIN can create, update, or delete shifts.
+    - ADMIN and MANAGER can create, update, or delete shifts.
     """
     queryset = Shift.objects.all().order_by('start_time')
     serializer_class = ShiftSerializer
@@ -15,7 +15,7 @@ class ShiftViewSet(viewsets.ModelViewSet):
     def get_permissions(self):
         if self.action in ['list', 'retrieve']:
             return [IsUserRoleOrAbove()]
-        return [IsAdminRole()]
+        return [IsManagerOrAdmin()]
 
     def get_queryset(self):
         qs = super().get_queryset()

@@ -3,6 +3,7 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
 
+from apps.core.permissions import is_admin_user, is_manager_staff
 from apps.payroll.models import Payroll
 from apps.staff.models import Staff
 from .models import Attendance
@@ -89,6 +90,10 @@ class AttendanceCreateUpdateSerializer(serializers.ModelSerializer):
 
         staff = attrs.get('staff', getattr(self.instance, 'staff', None))
         target_date = attrs.get('date', getattr(self.instance, 'date', None))
+
+        if request is not None and not is_admin_user(user):
+            if (self.instance is not None and is_manager_staff(self.instance.staff)) or is_manager_staff(staff):
+                raise PermissionDenied("Only Admins can view or modify Manager attendance.")
 
         if self.instance is not None:
             if Payroll.objects.filter(
@@ -193,6 +198,12 @@ class BulkAttendanceSubmissionSerializer(serializers.Serializer):
     def validate(self, attrs):
         request = self.context.get('request')
         user = getattr(request, 'user', None)
+        if request is not None and not is_admin_user(user):
+            staff_ids = [i['staff_id'] for i in attrs.get('attendances', [])]
+            if staff_ids:
+                for member in Staff.objects.select_related('user', 'department').filter(id__in=staff_ids):
+                    if is_manager_staff(member):
+                        raise PermissionDenied("Only Admins can mark or modify Manager attendance.")
         if request is not None and not _is_manager_or_admin(user):
             raw_items = self.initial_data.get('attendances', []) if isinstance(self.initial_data, dict) else []
             target_date = attrs.get('date')

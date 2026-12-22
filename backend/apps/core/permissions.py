@@ -16,11 +16,35 @@ def _is_operational_user(user) -> bool:
 is_operational_user = _is_operational_user
 
 
+def is_admin_user(user) -> bool:
+    return bool(
+        _is_operational_user(user)
+        and (user.role == 'ADMIN' or user.is_superuser)
+    )
+
+
 def is_manager_or_admin(user) -> bool:
     return bool(
         _is_operational_user(user)
         and (user.role in ['ADMIN', 'MANAGER'] or user.is_superuser)
     )
+
+
+def is_manager_department_name(name: str | None) -> bool:
+    return bool(name and name.strip().lower() == 'manager')
+
+
+def is_manager_staff(staff) -> bool:
+    """True when a Staff record represents a MANAGER (by linked user role or Manager department)."""
+    if staff is None:
+        return False
+    linked_user = getattr(staff, 'user', None)
+    if linked_user is not None and getattr(linked_user, 'role', None) == 'MANAGER':
+        return True
+    dept = getattr(staff, 'department', None)
+    if dept is not None and is_manager_department_name(getattr(dept, 'name', None)):
+        return True
+    return False
 
 
 def get_linked_staff(user):

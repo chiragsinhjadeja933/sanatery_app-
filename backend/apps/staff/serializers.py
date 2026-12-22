@@ -3,7 +3,7 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
 
-from apps.core.permissions import is_manager_or_admin
+from apps.core.permissions import is_manager_department_name, is_manager_or_admin
 from apps.departments.serializers import DepartmentSerializer
 from apps.shifts.serializers import ShiftSerializer
 from .models import Staff, StaffSalaryHistory
@@ -95,6 +95,10 @@ class StaffCreateUpdateSerializer(serializers.ModelSerializer):
         user = getattr(request, 'user', None)
         if not is_manager_or_admin(user):
             raise PermissionDenied("Only Admin and Manager roles can modify staff or compensation.")
+        if not (user.is_superuser or user.role == 'ADMIN'):
+            target_dept = attrs.get('department', self.instance.department if self.instance else None)
+            if target_dept is not None and is_manager_department_name(target_dept.name):
+                raise PermissionDenied("Only Admins can assign staff to the Manager department.")
         if 'user' in attrs and not (user.is_superuser or user.role == 'ADMIN'):
             incoming_user = attrs.get('user')
             current_user = self.instance.user if self.instance else None

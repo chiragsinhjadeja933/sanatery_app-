@@ -8,6 +8,7 @@ import '../../../core/widgets/empty_state_view.dart';
 import '../../../core/widgets/error_view.dart';
 import '../../../core/widgets/status_badge.dart';
 import '../../auth/providers/auth_provider.dart';
+import '../../departments/providers/department_provider.dart';
 import '../models/payroll_model.dart';
 import '../providers/payroll_provider.dart';
 import 'payslip_detail_modal.dart';
@@ -99,6 +100,7 @@ class PayrollListScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final payrollState = ref.watch(payrollProvider);
+    final deptState = ref.watch(departmentProvider);
     final authState = ref.watch(authProvider);
     final isAdmin = authState.user?.isAdmin ?? false;
 
@@ -218,6 +220,58 @@ class PayrollListScreen extends ConsumerWidget {
               ),
             ),
 
+          // 3b. Department Filter Chips (Admin sees Manager department too)
+          if (deptState.departments.isNotEmpty)
+            Container(
+              width: double.infinity,
+              color: Colors.white,
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    FilterChip(
+                      label: const Text('All Depts'),
+                      selected: payrollState.departmentId == null,
+                      selectedColor: AppColors.primary,
+                      labelStyle: TextStyle(
+                        color: payrollState.departmentId == null
+                            ? Colors.white
+                            : AppColors.textPrimary,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 12,
+                      ),
+                      onSelected: (_) => ref
+                          .read(payrollProvider.notifier)
+                          .changeDepartment(null),
+                    ),
+                    const SizedBox(width: 8),
+                    ...deptState.departments.map((dept) {
+                      final isSelected = payrollState.departmentId == dept.id;
+                      return Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: FilterChip(
+                          label: Text(dept.name),
+                          selected: isSelected,
+                          selectedColor: AppColors.primary,
+                          labelStyle: TextStyle(
+                            color: isSelected
+                                ? Colors.white
+                                : AppColors.textPrimary,
+                            fontWeight: FontWeight.w600,
+                            fontSize: 12,
+                          ),
+                          onSelected: (_) => ref
+                              .read(payrollProvider.notifier)
+                              .changeDepartment(isSelected ? null : dept.id),
+                        ),
+                      );
+                    }),
+                  ],
+                ),
+              ),
+            ),
+
           const Divider(height: 1),
 
           // 4. Payroll Records List
@@ -244,14 +298,18 @@ class PayrollListScreen extends ConsumerWidget {
                   );
                 }
 
-                return ListView.separated(
-                  padding: const EdgeInsets.all(16),
-                  itemCount: payrollState.payrolls.length,
-                  separatorBuilder: (_, index) => const SizedBox(height: 12),
-                  itemBuilder: (context, index) {
-                    final payroll = payrollState.payrolls[index];
-                    return _buildPayrollCard(context, ref, payroll, isAdmin);
-                  },
+                return RefreshIndicator(
+                  onRefresh: () =>
+                      ref.read(payrollProvider.notifier).loadPayrollData(),
+                  child: ListView.separated(
+                    padding: const EdgeInsets.all(16),
+                    itemCount: payrollState.payrolls.length,
+                    separatorBuilder: (_, index) => const SizedBox(height: 12),
+                    itemBuilder: (context, index) {
+                      final payroll = payrollState.payrolls[index];
+                      return _buildPayrollCard(context, ref, payroll, isAdmin);
+                    },
+                  ),
                 );
               },
             ),

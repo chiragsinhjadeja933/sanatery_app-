@@ -141,6 +141,16 @@ UserModel _managerUser() => UserModel(
       phone: '+919876543211',
     );
 
+UserModel _userRoleAccount() => UserModel(
+      id: 3,
+      username: 'worker',
+      email: 'worker@sanatery.test',
+      firstName: 'Regular',
+      lastName: 'User',
+      role: UserRole.user,
+      phone: '+919876543212',
+    );
+
 void main() {
   testWidgets('DepartmentsScreen shows API validation error inline and creates department', (tester) async {
     final deptRepo = _FakeDepartmentRepository()..failNextCreate = true;
@@ -175,11 +185,12 @@ void main() {
     expect(find.text('Casting'), findsOneWidget);
   });
 
-  testWidgets('DepartmentsScreen shows admin-only hint for Manager when empty', (tester) async {
+  testWidgets('DepartmentsScreen shows Add button for Manager and read-only hint for User', (tester) async {
     final deptRepo = _FakeDepartmentRepository();
 
     await tester.pumpWidget(
       ProviderScope(
+        key: UniqueKey(),
         overrides: [
           authProvider.overrideWith((_) => _TestAuthNotifier(_managerUser())),
           departmentRepositoryProvider.overrideWithValue(deptRepo),
@@ -188,9 +199,21 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    expect(find.text('Add Department'), findsWidgets);
 
+    await tester.pumpWidget(
+      ProviderScope(
+        key: UniqueKey(),
+        overrides: [
+          authProvider.overrideWith((_) => _TestAuthNotifier(_userRoleAccount())),
+          departmentRepositoryProvider.overrideWithValue(deptRepo),
+        ],
+        child: const MaterialApp(home: DepartmentsScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
     expect(find.text('No Departments Found'), findsOneWidget);
-    expect(find.textContaining('ask an Administrator'), findsOneWidget);
+    expect(find.textContaining('ask a Manager or Administrator'), findsOneWidget);
     expect(find.text('Add Department'), findsNothing);
   });
 
@@ -253,6 +276,54 @@ void main() {
 
     expect(find.textContaining('No departments configured yet'), findsOneWidget);
     expect(find.textContaining('No work shifts configured yet'), findsOneWidget);
+    expect(find.text('Add Department'), findsOneWidget);
     expect(find.text('Add Shift'), findsOneWidget);
+  });
+
+  testWidgets('StaffFormScreen shows Email, Password, Add Department, and Add Shift for Manager even when lists are populated', (tester) async {
+    final deptRepo = _FakeDepartmentRepository()
+      ..items = [
+        DepartmentModel(
+          id: 1,
+          name: 'Packaging',
+          description: 'Pack floor',
+          isActive: true,
+        ),
+      ];
+    final shiftRepo = _FakeShiftRepository()
+      ..items = [
+        ShiftModel(
+          id: 1,
+          name: 'Morning',
+          startTime: '08:00:00',
+          endTime: '16:00:00',
+          durationHours: 8.0,
+          isActive: true,
+        ),
+      ];
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authProvider.overrideWith((_) => _TestAuthNotifier(_managerUser())),
+          departmentRepositoryProvider.overrideWithValue(deptRepo),
+          shiftRepositoryProvider.overrideWithValue(shiftRepo),
+        ],
+        child: const MaterialApp(home: StaffFormScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Add Department'), findsOneWidget);
+    expect(find.text('Add Shift'), findsOneWidget);
+    expect(find.text('Login Account (Email & Password)'), findsNothing);
+    expect(find.text('Email Address'), findsOneWidget);
+    expect(find.text('Password'), findsOneWidget);
+    expect(find.text('8+ chars'), findsOneWidget);
+    expect(find.text('Uppercase'), findsOneWidget);
+    expect(find.text('Lowercase'), findsOneWidget);
+    expect(find.text('Number'), findsOneWidget);
+    expect(find.text('Symbol'), findsOneWidget);
+    expect(find.text('Confirm Password'), findsOneWidget);
   });
 }

@@ -616,3 +616,61 @@ class EditableOvertimePaymentTests(TransactionTestCase):
         att.refresh_from_db()
         self.assertEqual(att.overtime_hours, Decimal('2.00'))
         self.assertEqual(att.overtime_payment_amount, Decimal('100.00'))
+
+    def test_roster_edits_and_bulk_mark_auto_recalculate_draft_payroll(self):
+        from apps.payroll.services import PayrollCalculator
+
+        # Create initial attendance + draft payroll (1 day present = 30000/30 = 1000)
+        att = Attendance.objects.create(
+            staff=self.staff,
+            date=date(2026, 11, 1),
+            status=Attendance.Status.PRESENT,
+            overtime_hours=Decimal('0.00'),
+            overtime_payment_amount=Decimal('0.00'),
+        )
+        PayrollCalculator.generate_monthly_payroll(month=11, year=2026)
+        payroll = Payroll.objects.get(staff=self.staff, month=11, year=2026)
+        self.assertEqual(payroll.paid_days, Decimal('1.00'))
+        self.assertEqual(payroll.net_salary, Decimal('1000.00'))
+
+        # Bulk mark adds day 2 with overtime payment -> draft payroll updates automatically
+        self.client.force_authenticate(user=self.admin)
+        res = self.client.post(
+            '/api/attendance/bulk_mark/',
+            {
+                'date': '2026-11-02',
+                'attendances': [
+                    {
+                        'staff_id': self.staff.id,
+                        'status': 'PRESENT',
+                        'overtime_hours': '4.00',
+                        'overtime_payment_amount': '500.00',
+                    }
+                ],
+            },
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        payroll.refresh_from_db()
+        self.assertEqual(payroll.paid_days, Decimal('2.00'))
+        self.assertEqual(payroll.overtime_hours, Decimal('4.00'))
+        self.assertEqual(payroll.overtime_amount, Decimal('500.00'))
+        self.assertEqual(payroll.net_salary, Decimal('2500.00'))
+
+        # Editing day 1 to HALF_DAY -> draft payroll updates automatically
+        patch_res = self.client.patch(
+            f'/api/attendance/{att.id}/',
+            {'status': 'HALF_DAY'},
+            format='json',
+        )
+        self.assertEqual(patch_res.status_code, status.HTTP_200_OK)
+        payroll.refresh_from_db()
+        self.assertEqual(payroll.paid_days, Decimal('1.50'))
+        self.assertEqual(payroll.net_salary, Decimal('2000.00'))
+
+        # Deleting day 1 -> draft payroll updates automatically
+        del_res = self.client.delete(f'/api/attendance/{att.id}/')
+        self.assertEqual(del_res.status_code, status.HTTP_204_NO_CONTENT)
+        payroll.refresh_from_db()
+        self.assertEqual(payroll.paid_days, Decimal('1.00'))
+        self.assertEqual(payroll.net_salary, Decimal('1500.00'))

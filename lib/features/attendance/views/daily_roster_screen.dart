@@ -8,6 +8,7 @@ import '../../../core/widgets/empty_state_view.dart';
 import '../../../core/widgets/error_view.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../departments/providers/department_provider.dart';
+import '../../payroll/providers/payroll_provider.dart';
 import '../models/attendance_model.dart';
 import '../models/attendance_sync_operation.dart';
 import '../providers/attendance_provider.dart';
@@ -425,9 +426,10 @@ class DailyRosterScreen extends ConsumerWidget {
                         if (!context.mounted) return;
                         final latest = ref.read(attendanceProvider);
                         if (ok) {
+                          ref.read(payrollProvider.notifier).loadPayrollData();
                           ScaffoldMessenger.of(context).showSnackBar(
                             const SnackBar(
-                              content: Text('Attendance synced with server!'),
+                              content: Text('Attendance synced & draft payroll updated!'),
                             ),
                           );
                         } else if (latest.pendingSyncCount > 0) {

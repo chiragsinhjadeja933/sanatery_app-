@@ -6,6 +6,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from apps.payroll.models import Payroll
+from apps.payroll.services import PayrollCalculator
 from apps.staff.models import Staff
 from .models import Attendance, AttendanceSyncOperation
 
@@ -83,6 +84,11 @@ class AttendanceService:
                 raise ValidationError(
                     f"Attendance for {staff.full_name} ({staff.employee_code}) on {target_date} already exists."
                 ) from exc
+            PayrollCalculator.recalculate_draft_payrolls_for_staff_month(
+                staff_ids=[staff.id],
+                month=target_date.month,
+                year=target_date.year,
+            )
             return record
 
     @classmethod
@@ -105,6 +111,9 @@ class AttendanceService:
             payment = None
 
         with transaction.atomic():
+            old_staff_id = instance.staff_id
+            old_month = instance.date.month
+            old_year = instance.date.year
             cls.ensure_payroll_not_finalized(instance.staff, instance.date)
 
             new_staff = staff if staff is not None else instance.staff
@@ -136,13 +145,33 @@ class AttendanceService:
                 raise ValidationError(
                     f"Attendance for {new_staff.full_name} ({new_staff.employee_code}) on {new_date} already exists."
                 ) from exc
+
+            PayrollCalculator.recalculate_draft_payrolls_for_staff_month(
+                staff_ids=[new_staff.id],
+                month=new_date.month,
+                year=new_date.year,
+            )
+            if (old_staff_id, old_month, old_year) != (new_staff.id, new_date.month, new_date.year):
+                PayrollCalculator.recalculate_draft_payrolls_for_staff_month(
+                    staff_ids=[old_staff_id],
+                    month=old_month,
+                    year=old_year,
+                )
             return instance
 
     @classmethod
     def delete_attendance(cls, instance: Attendance) -> None:
         with transaction.atomic():
+            staff_id = instance.staff_id
+            month = instance.date.month
+            year = instance.date.year
             cls.ensure_payroll_not_finalized(instance.staff, instance.date)
             instance.delete()
+            PayrollCalculator.recalculate_draft_payrolls_for_staff_month(
+                staff_ids=[staff_id],
+                month=month,
+                year=year,
+            )
 
     @classmethod
     def bulk_mark_attendance(cls, *, target_date, items: list[dict]) -> int:
@@ -229,6 +258,11 @@ class AttendanceService:
                     "Concurrent attendance submission conflicted with an existing record."
                 ) from exc
 
+            PayrollCalculator.recalculate_draft_payrolls_for_staff_month(
+                staff_ids=staff_ids,
+                month=target_date.month,
+                year=target_date.year,
+            )
             return len(to_update) + len(to_create)
 
     @staticmethod

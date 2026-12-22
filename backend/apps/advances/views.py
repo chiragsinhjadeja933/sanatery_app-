@@ -6,6 +6,7 @@ from apps.core.permissions import (
     IsManagerOrAdmin,
     IsUserRoleOrAbove,
     get_linked_staff,
+    is_admin_user,
     is_manager_or_admin,
 )
 from .models import AdvanceSalary
@@ -62,6 +63,10 @@ class AdvanceSalaryViewSet(viewsets.ModelViewSet):
                 qs = qs.filter(staff__user_id=user.id)
             else:
                 return qs.none()
+        elif not is_admin_user(user):
+            qs = qs.exclude(staff__user__role='MANAGER').exclude(
+                staff__department__name__iexact='Manager'
+            )
         return self._apply_filters(qs, allow_staff_filter=True)
 
     @action(detail=False, methods=['get'], permission_classes=[IsUserRoleOrAbove])

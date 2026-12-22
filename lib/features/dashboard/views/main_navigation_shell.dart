@@ -13,6 +13,7 @@ import '../../auth/views/registration_approvals_screen.dart';
 import '../../auth/views/users_screen.dart';
 import '../../departments/views/departments_screen.dart';
 import '../../employee/views/employee_self_service_screens.dart';
+import '../../payroll/providers/payroll_provider.dart';
 import '../../payroll/views/payroll_list_screen.dart';
 import '../../shifts/views/shifts_screen.dart';
 import '../../staff/views/staff_list_screen.dart';
@@ -31,6 +32,11 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
 
   void _onTabTapped(int index) {
     setState(() => _currentIndex = index);
+    final isManagerOrAdmin =
+        ref.read(authProvider).user?.isManagerOrAdmin ?? false;
+    if (isManagerOrAdmin && index == 4) {
+      ref.read(payrollProvider.notifier).loadPayrollData();
+    }
   }
 
   void _confirmLogout() {

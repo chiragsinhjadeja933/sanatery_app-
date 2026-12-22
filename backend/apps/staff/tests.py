@@ -740,3 +740,156 @@ class EmployeeRoleToUserMigrationTests(TestCase):
         )
         self.assertEqual(valid_user.role, 'USER')
         self.assertTrue(valid_user.is_user_role)
+
+
+class ManagerAsStaffAdminOnlyTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.admin = User.objects.create_superuser(
+            username='mas_admin',
+            password='password123',
+            role=User.Role.ADMIN,
+        )
+        self.manager = User.objects.create_user(
+            username='mas_manager',
+            password='password123',
+            role=User.Role.MANAGER,
+        )
+        self.worker_user = User.objects.create_user(
+            username='mas_worker',
+            password='password123',
+            role=User.Role.USER,
+        )
+        self.mgr_dept = Department.objects.create(name='Manager', description='Management')
+        self.prod_dept = Department.objects.create(name='Production', description='Floor')
+        self.shift = Shift.objects.create(name='Morning', start_time=time(8, 0), end_time=time(16, 0))
+
+        self.mgr_staff = Staff.objects.create(
+            user=self.manager,
+            employee_code='MGR001',
+            full_name='Manager Person',
+            phone='9999900001',
+            joining_date=date(2026, 1, 1),
+            department=self.mgr_dept,
+            designation='Manager',
+            shift=self.shift,
+            monthly_salary=Decimal('45000.00'),
+        )
+        self.worker_staff = Staff.objects.create(
+            user=self.worker_user,
+            employee_code='EMP001',
+            full_name='Worker Person',
+            phone='9999900002',
+            joining_date=date(2026, 1, 1),
+            department=self.prod_dept,
+            designation='Operator',
+            shift=self.shift,
+            monthly_salary=Decimal('18000.00'),
+        )
+        self.mgr_att = Attendance.objects.create(
+            staff=self.mgr_staff,
+            date=date(2026, 12, 22),
+            status=Attendance.Status.PRESENT,
+        )
+        self.worker_att = Attendance.objects.create(
+            staff=self.worker_staff,
+            date=date(2026, 12, 22),
+            status=Attendance.Status.PRESENT,
+        )
+        self.mgr_adv = AdvanceSalary.objects.create(
+            staff=self.mgr_staff,
+            amount=Decimal('5000.00'),
+            date=date(2026, 12, 22),
+            reason='Manager advance',
+            status=AdvanceSalary.Status.APPROVED,
+        )
+        self.worker_adv = AdvanceSalary.objects.create(
+            staff=self.worker_staff,
+            amount=Decimal('2000.00'),
+            date=date(2026, 12, 22),
+            reason='Worker advance',
+            status=AdvanceSalary.Status.APPROVED,
+        )
+        from apps.payroll.services import PayrollCalculator
+        PayrollCalculator.generate_monthly_payroll(month=12, year=2026)
+
+    def test_admin_can_access_manager_department_staff_attendance_advances_and_payroll(self):
+        self.client.force_authenticate(user=self.admin)
+
+        depts = [d['name'] for d in self.client.get('/api/departments/').data['results']]
+        self.assertIn('Manager', depts)
+
+        staff_codes = [s['employee_code'] for s in self.client.get('/api/staff/').data['results']]
+        self.assertIn('MGR001', staff_codes)
+        self.assertIn('EMP001', staff_codes)
+
+        roster_codes = [
+            r['employee_code']
+            for r in self.client.get('/api/attendance/daily_roster/?date=2026-12-22').data['roster']
+        ]
+        self.assertIn('MGR001', roster_codes)
+
+        adv_ids = [a['id'] for a in self.client.get('/api/advances/').data['results']]
+        self.assertIn(self.mgr_adv.id, adv_ids)
+
+        pay_codes = [p['employee_code'] for p in self.client.get('/api/payroll/?month=12&year=2026').data['results']]
+        self.assertIn('MGR001', pay_codes)
+
+        kpi = self.client.get('/api/dashboard/kpi/').data
+        self.assertEqual(kpi['factory_overview']['total_active_staff'], 2)
+        self.assertEqual(kpi['factory_overview']['total_departments'], 2)
+
+    def test_manager_cannot_access_or_modify_manager_staff_data(self):
+        self.client.force_authenticate(user=self.manager)
+
+        depts = [d['name'] for d in self.client.get('/api/departments/').data['results']]
+        self.assertNotIn('Manager', depts)
+
+        staff_codes = [s['employee_code'] for s in self.client.get('/api/staff/').data['results']]
+        self.assertNotIn('MGR001', staff_codes)
+        self.assertIn('EMP001', staff_codes)
+        self.assertEqual(self.client.get(f'/api/staff/{self.mgr_staff.id}/').status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(
+            self.client.patch(
+                f'/api/staff/{self.worker_staff.id}/',
+                {'department': self.mgr_dept.id},
+                format='json',
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        roster_codes = [
+            r['employee_code']
+            for r in self.client.get('/api/attendance/daily_roster/?date=2026-12-22').data['roster']
+        ]
+        self.assertNotIn('MGR001', roster_codes)
+        self.assertEqual(
+            self.client.post(
+                '/api/attendance/bulk_mark/',
+                {
+                    'date': '2026-12-23',
+                    'attendances': [{'staff_id': self.mgr_staff.id, 'status': 'PRESENT'}],
+                },
+                format='json',
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        adv_ids = [a['id'] for a in self.client.get('/api/advances/').data['results']]
+        self.assertNotIn(self.mgr_adv.id, adv_ids)
+        self.assertEqual(
+            self.client.post(
+                '/api/advances/',
+                {'staff': self.mgr_staff.id, 'amount': '1000.00', 'date': '2026-12-23', 'reason': 'x'},
+                format='json',
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        pay_codes = [p['employee_code'] for p in self.client.get('/api/payroll/?month=12&year=2026').data['results']]
+        self.assertNotIn('MGR001', pay_codes)
+        self.assertIn('EMP001', pay_codes)
+
+        kpi = self.client.get('/api/dashboard/kpi/').data
+        self.assertEqual(kpi['factory_overview']['total_active_staff'], 1)
+        self.assertEqual(kpi['factory_overview']['total_departments'], 1)

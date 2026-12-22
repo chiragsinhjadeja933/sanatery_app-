@@ -8,6 +8,7 @@ from apps.core.permissions import (
     IsManagerOrAdmin,
     IsUserRoleOrAbove,
     get_linked_staff,
+    is_admin_user,
     is_manager_or_admin,
 )
 from .models import Staff
@@ -54,6 +55,9 @@ class StaffViewSet(viewsets.ModelViewSet):
                 qs = qs.filter(user_id=user.id)
             else:
                 return qs.none()
+        elif not is_admin_user(user):
+            # Only Admin can view or manage Manager-as-Staff records and the Manager department
+            qs = qs.exclude(user__role='MANAGER').exclude(department__name__iexact='Manager')
 
         search = self.request.query_params.get('search', '').strip()
         if search:

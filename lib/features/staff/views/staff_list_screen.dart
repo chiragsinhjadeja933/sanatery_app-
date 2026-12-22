@@ -21,11 +21,16 @@ class StaffListScreen extends ConsumerWidget {
     final deptState = ref.watch(departmentProvider);
     final authState = ref.watch(authProvider);
     final isManagerOrAdmin = authState.user?.isManagerOrAdmin ?? false;
+    final isAdmin = authState.user?.isAdmin ?? false;
     final unlinkedUsers = isManagerOrAdmin
         ? ref
             .watch(userProvider)
             .users
-            .where((u) => u.isUser && u.staffId == null)
+            .where(
+              (u) =>
+                  u.staffId == null &&
+                  (u.isUser || (isAdmin && u.isManager)),
+            )
             .toList()
         : const [];
 
@@ -42,6 +47,7 @@ class StaffListScreen extends ConsumerWidget {
       ),
       floatingActionButton: isManagerOrAdmin
           ? FloatingActionButton.extended(
+              heroTag: 'fab_add_staff',
               backgroundColor: AppColors.primary,
               foregroundColor: Colors.white,
               icon: const Icon(Icons.person_add_alt_1_rounded),
@@ -156,7 +162,9 @@ class StaffListScreen extends ConsumerWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Registered Users Pending Staff Entry (${unlinkedUsers.length})',
+                    isAdmin
+                        ? 'Managers & Users Pending Staff Entry (${unlinkedUsers.length})'
+                        : 'Registered Users Pending Staff Entry (${unlinkedUsers.length})',
                     style: const TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w700,
@@ -171,7 +179,7 @@ class StaffListScreen extends ConsumerWidget {
                         children: [
                           Expanded(
                             child: Text(
-                              '${u.fullName}${u.phone.isNotEmpty ? " • ${u.phone}" : ""}',
+                              '${u.fullName} (${u.role.displayName})${u.phone.isNotEmpty ? " • ${u.phone}" : ""}',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
@@ -191,6 +199,10 @@ class StaffListScreen extends ConsumerWidget {
                                     linkedUserId: u.id,
                                     initialFullName: u.fullName,
                                     initialPhone: u.phone,
+                                    initialDesignation:
+                                        u.isManager ? 'Manager' : null,
+                                    initialDepartmentName:
+                                        u.isManager ? 'Manager' : null,
                                   ),
                                 ),
                               );

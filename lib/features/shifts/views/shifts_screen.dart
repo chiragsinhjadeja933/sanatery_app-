@@ -95,7 +95,7 @@ class _ShiftsScreenState extends ConsumerState<ShiftsScreen> {
   Widget build(BuildContext context) {
     final shiftState = ref.watch(shiftProvider);
     final authState = ref.watch(authProvider);
-    final isAdmin = authState.user?.isAdmin ?? false;
+    final canManage = authState.user?.isManagerOrAdmin ?? false;
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -109,8 +109,9 @@ class _ShiftsScreenState extends ConsumerState<ShiftsScreen> {
           ),
         ],
       ),
-      floatingActionButton: isAdmin
+      floatingActionButton: canManage
           ? FloatingActionButton.extended(
+              heroTag: 'fab_add_shift',
               backgroundColor: AppColors.primary,
               foregroundColor: Colors.white,
               icon: const Icon(Icons.add),
@@ -134,11 +135,11 @@ class _ShiftsScreenState extends ConsumerState<ShiftsScreen> {
           if (shiftState.shifts.isEmpty) {
             return EmptyStateView(
               title: 'No Shifts Configured',
-              message: isAdmin
+              message: canManage
                   ? 'Set up working shift hours (Morning, Evening, Night).'
-                  : 'No work shifts have been configured yet. Please ask an Administrator to add shifts.',
-              buttonText: isAdmin ? 'Add Shift' : null,
-              onButtonPressed: isAdmin ? () => _showAddEditShiftDialog() : null,
+                  : 'No work shifts have been configured yet. Please ask a Manager or Administrator to add shifts.',
+              buttonText: canManage ? 'Add Shift' : null,
+              onButtonPressed: canManage ? () => _showAddEditShiftDialog() : null,
             );
           }
 
@@ -210,7 +211,7 @@ class _ShiftsScreenState extends ConsumerState<ShiftsScreen> {
                           ],
                         ),
                       ),
-                      if (isAdmin) ...[
+                      if (canManage) ...[
                         IconButton(
                           icon: const Icon(
                             Icons.edit_outlined,

@@ -200,7 +200,7 @@ class PayrollListScreen extends ConsumerWidget {
                     child: CustomButton(
                       text: 'Calculate / Recalculate',
                       icon: Icons.calculate_outlined,
-                      height: 38,
+                      height: 48,
                       isLoading: payrollState.isGenerating,
                       onPressed: () => _confirmGenerate(context, ref, payrollState.month, payrollState.year),
                     ),
@@ -210,7 +210,7 @@ class PayrollListScreen extends ConsumerWidget {
                     CustomButton(
                       text: 'Finalize All (${payrollState.summary!.draftCount})',
                       icon: Icons.lock_outline,
-                      height: 38,
+                      height: 48,
                       backgroundColor: AppColors.successDark,
                       isLoading: payrollState.isGenerating,
                       onPressed: () => _confirmFinalizeAll(context, ref, payrollState.month, payrollState.year),

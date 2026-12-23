@@ -172,49 +172,61 @@ class StaffListScreen extends ConsumerWidget {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  ...unlinkedUsers.map(
-                    (u) => Padding(
-                      padding: const EdgeInsets.only(bottom: 6),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              '${u.fullName} (${u.role.displayName})${u.phone.isNotEmpty ? " • ${u.phone}" : ""}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                color: AppColors.textPrimary,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          OutlinedButton.icon(
-                            onPressed: () {
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (_) => StaffFormScreen(
-                                    linkedUserId: u.id,
-                                    initialFullName: u.fullName,
-                                    initialPhone: u.phone,
-                                    initialDesignation:
-                                        u.isManager ? 'Manager' : null,
-                                    initialDepartmentName:
-                                        u.isManager ? 'Manager' : null,
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 170),
+                    child: Scrollbar(
+                      thumbVisibility: unlinkedUsers.length > 3,
+                      child: ListView.builder(
+                        shrinkWrap: true,
+                        padding: EdgeInsets.zero,
+                        itemCount: unlinkedUsers.length,
+                        itemBuilder: (context, index) {
+                          final u = unlinkedUsers[index];
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 6, right: 6),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    '${u.fullName} (${u.role.displayName})${u.phone.isNotEmpty ? " • ${u.phone}" : ""}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                      color: AppColors.textPrimary,
+                                    ),
                                   ),
                                 ),
-                              );
-                            },
-                            icon: const Icon(Icons.person_add_outlined, size: 15),
-                            label: const Text('Add to Staff', style: TextStyle(fontSize: 12)),
-                            style: OutlinedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                              backgroundColor: Colors.white,
+                                const SizedBox(width: 8),
+                                OutlinedButton.icon(
+                                  onPressed: () {
+                                    Navigator.push(
+                                      context,
+                                      MaterialPageRoute(
+                                        builder: (_) => StaffFormScreen(
+                                          linkedUserId: u.id,
+                                          initialFullName: u.fullName,
+                                          initialPhone: u.phone,
+                                          initialDesignation:
+                                              u.isManager ? 'Manager' : null,
+                                          initialDepartmentName:
+                                              u.isManager ? 'Manager' : null,
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                  icon: const Icon(Icons.person_add_outlined, size: 15),
+                                  label: const Text('Add to Staff', style: TextStyle(fontSize: 12)),
+                                  style: OutlinedButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                    backgroundColor: Colors.white,
+                                  ),
+                                ),
+                              ],
                             ),
-                          ),
-                        ],
+                          );
+                        },
                       ),
                     ),
                   ),
